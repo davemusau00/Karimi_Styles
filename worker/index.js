@@ -1,4 +1,5 @@
 import { AtelierError, AtelierStore } from './store.js';
+import { clientProduction, commissionToday, decideProductionChange, readProduction, writeProduction } from './commission.js';
 
 const security = {
   'X-Content-Type-Options':'nosniff',
@@ -99,6 +100,7 @@ async function serveMedia(request, url, env, actor, store) {
 async function serveAPI(request,url,env,actor,store) {
   const {pathname:path} = url;
   const get = request.method === 'GET';
+  if (path.startsWith('/api/v2/')) return serveCommission(request,url,actor,store);
   if (!get && request.method !== 'POST') throw new AtelierError(405,'This action is unavailable.');
   if (!get) enforceOrigin(request,url);
   if (path === '/api/health' && get) {
@@ -113,7 +115,12 @@ async function serveAPI(request,url,env,actor,store) {
   }
   if (path.startsWith('/api/client')) {
     const token = request.headers.get('x-client-key');
-    if (path === '/api/client' && get) return responseJson(await store.client(token));
+    if (path === '/api/client' && get) {
+      const client = await store.client(token);
+      const production = client.record.kind==='commission' && client.record.stage==='confirmed'
+        ? await clientProduction(store,token) : null;
+      return responseJson({...client,production});
+    }
     if (path === '/api/client/accept' && !get) await store.accept(token,await bodyJson(request));
     else if (path === '/api/client/availability' && get) {
       const record = await store.clientRecord(token);
@@ -126,7 +133,10 @@ async function serveAPI(request,url,env,actor,store) {
   }
   if (!path.startsWith('/api/studio')) throw new AtelierError(404,'This page is unavailable.');
   if (!actor) throw new AtelierError(403,'Sign in with the studio owner account.');
-  if (path === '/api/studio' && get) return responseJson(await store.studio());
+  if (path === '/api/studio' && get) {
+    const [studio,productionToday] = await Promise.all([store.studio(),commissionToday(store)]);
+    return responseJson({...studio,productionToday,internalSignIn:Boolean(env.STUDIO_INTERNAL_SIGNIN)});
+  }
   if (path === '/api/studio/media' && !get) return saveImage(request,env);
   if (path === '/api/studio/projects' && !get) return responseJson(await store.newProject(await bodyJson(request)),201);
   if (path === '/api/studio/website' && !get) await store.saveWebsite(await bodyJson(request));
@@ -153,6 +163,31 @@ async function serveAPI(request,url,env,actor,store) {
   return responseJson({saved:true});
 }
 
+async function serveCommission(request,url,actor,store) {
+  const path = url.pathname;
+  const method = request.method;
+  const token = request.headers.get('x-client-key');
+  if (method !== 'GET') enforceOrigin(request,url);
+  if (path === '/api/v2/client/change-orders' && method==='GET') return responseJson(await clientProduction(store,token));
+  const decision = path.match(/^\/api\/v2\/client\/change-orders\/([0-9a-f-]{36})\/(accept|decline)$/);
+  if (decision && method==='POST') {
+    return responseJson(await decideProductionChange(store,{token,changeId:decision[1],
+      decision:decision[2]==='accept' ? 'accepted' : 'declined',data:await bodyJson(request)}));
+  }
+  if (!path.startsWith('/api/v2/studio/')) throw new AtelierError(404,'This page is unavailable.');
+  if (!actor) throw new AtelierError(403,'Sign in with the studio owner account.');
+  const match = path.match(/^\/api\/v2\/studio\/projects\/(P-[A-F0-9]{16})\/(production|measurements|fitting-notes|costs|quality-checks|handover|change-orders|settlements)(?:\/([0-9a-f-]{36})\/withdraw)?$/);
+  if (!match) throw new AtelierError(404,'This studio action is unavailable.');
+  const [,id,action,changeId] = match;
+  if (changeId) {
+    if (action!=='change-orders' || method!=='POST') throw new AtelierError(405,'This action is unavailable.');
+    return responseJson(await decideProductionChange(store,{id,owner:actor,changeId,decision:'withdrawn',data:await bodyJson(request)}));
+  }
+  if (action==='production' && method==='GET') return responseJson(await readProduction(store,id));
+  if (method !== (action==='production' ? 'PATCH' : 'POST')) throw new AtelierError(405,'This action is unavailable.');
+  return responseJson(await writeProduction(store,id,actor,action,await bodyJson(request)));
+}
+
 function frontendResponse(request,url,assets) {
   if (!['GET','HEAD'].includes(request.method)) return new Response('Method not allowed',{status:405});
   const path = url.pathname === '/' ? '/index.html' : url.pathname;
@@ -168,6 +203,9 @@ export default {
     const url = new URL(request.url);
     const actor = owner(request,env);
     try {
+      if (url.pathname==='/studio/signin' && request.method==='GET') {
+        return Response.redirect(new URL('/signin-with-chatgpt?return_to=%2F%23studio%2Ftoday',url),302);
+      }
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) {
         if (!env.DB) throw new AtelierError(503,'The studio is temporarily unavailable.');
         const store = new AtelierStore(env.DB);
@@ -179,7 +217,12 @@ export default {
       if (error instanceof AtelierError) return responseJson({error:error.message},error.status);
       const reason = String(error?.message);
       if (reason.includes('appointment_overlap')) return responseJson({error:'That time was just booked. Choose another slot.'},409);
-      if (reason.includes('UNIQUE constraint failed: payments.reference')) return responseJson({error:'That payment reference has already been recorded.'},409);
+      if (reason.includes('commission_booking_closed')) return responseJson({error:'This commission is closed for bookings.'},409);
+      if (reason.includes('commission_record_settlement')) return responseJson({error:'Record any remaining funds from the commission Production view.'},409);
+      if (reason.includes('commission_payment_reference') || reason.includes('UNIQUE constraint failed: payments.reference')
+          || reason.includes('UNIQUE constraint failed: commission_settlements.reference')) {
+        return responseJson({error:'That payment reference has already been recorded.'},409);
+      }
       console.error('Karimi request failed',request.method,url.pathname.split('/').slice(0,4).join('/'),error?.name);
       return responseJson({error:'The request could not be completed. Try again shortly.'},500);
     }

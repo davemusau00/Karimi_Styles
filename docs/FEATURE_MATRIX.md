@@ -4,15 +4,15 @@ The shipped baseline is the public site and owner Studio at source commit `360e5
 
 | Business area | Working entry points | Future work covered by the scaffold | Module |
 |---|---|---|---|
-| Owner home and CRM | Today panels, shared inbox, type filters, open/close handling, real client intake | Due follow-ups, overdue quotes, enquiry source and outcome, deposits and balances queue, on-time delivery, true job risk, activity | `operations` |
-| Commission delivery | Accepted quote creates a project with an editable checklist. Confirmed fittings and balances are recorded. | Production brief, measurements, fitting revisions, alteration approval, materials and labour costs, quality, handover, post-quote change orders | `commission` |
+| Owner home and CRM | Today panels, shared inbox, type filters, open/close handling, client intake, production next actions and dates, deposits and commission balance review | Due follow-ups, overdue quotes, enquiry source and outcome, on-time delivery, job risk, activity | `operations` |
+| Commission delivery | Release 1A connects confirmed bespoke projects to Production and Today. Includes versioned measurements, fitting corrections, client-approved change orders, costs, verified settlements, quality checks and handover. | Material inventory, maker capacity, shared documents and finance reconciliation are covered by later releases. | `commission` |
 | Client communication | Private enquiry link, visible quote and balance, client quote acceptance and fitting | Expiry, revocation, reissue, scoped shared files, quote validity, confirmed appointment reminders, messaging outbox | `operations` |
 | Booking | One appointment per enquiry, fixed Nairobi time slots, overlap guard, studio rescheduling and cancellation | Hours, blackout dates, named resources, buffers, tentative holds, attendance states and transition out of the single-appointment model | `calendar` |
 | Shop | A published look can display a price and collect an order enquiry | Sellable variants, verified size and materials, reserved stock, checkout, order account links, pickup or dispatch, returns, materials, samples | `commerce` |
 | Brand and publishing | Editable homepage, single-image look uploads, publish/draft visibility, existing editorial sections | Stable public URLs, linked collections and stories, galleries, share previews, editable portfolio and comp card, credits, rights, scheduling and revision restore | `editorial` |
 | Modelling, collaborations and events | Separate enquiry types, manual quote and appointment, a project checklist | Structured brief, usage rights and expiry, agreements, call sheets, approvals, published event, capacity, RSVP, waitlist and run of show | `creative` |
 | Payments and reporting | Versioned quotes, unique manual payment references, deposit and balance records | Payment attempts and callbacks, receipts and quote documents, reconciliation and returns, exports and job contribution reporting | `finance` |
-| Studio access and operations | Hosted owner account check, scoped client API | Optional future assignments and role-specific access, retention reviews, controlled invitations, backup and restore procedure | `access` |
+| Studio access and operations | Hosted owner account check, scoped client API, internal single-owner sign-in in the VPS adapter | Optional future assignments and role-specific access, retention reviews and controlled invitations | `access` |
 
 ## Where to work
 
@@ -29,4 +29,4 @@ The shipped baseline is the public site and owner Studio at source commit `360e5
 | `scaffold/contracts.d.ts` | Shared route, identity and command type definitions |
 | `scaffold/scaffold.test.mjs` | Staging schema, access, range and capacity invariant tests |
 
-The planned route paths start with `/api/v2/`. The current runtime only mounts the shipped routes. Implemented status belongs in this matrix once the feature works end to end and passes staging acceptance.
+Release 1A mounts the commission routes under `/api/v2/`. See the deployment record for the revision and environment where acceptance was run.

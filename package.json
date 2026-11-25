@@ -5,9 +5,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
-    "test": "node --test worker/atelier.test.mjs",
+    "test": "node --test worker/atelier.test.mjs scripts/vps-adapter.test.mjs",
     "test:scaffold": "node --test scaffold/scaffold.test.mjs",
-    "check": "npm test && npm run test:scaffold && npm run build && node --check dist/server/index.js"
+    "check": "npm test && npm run test:scaffold && npm run build && node --check dist/server/index.js && node scripts/check-bundle.mjs"
   },
   "engines": {
     "node": ">=22.13"

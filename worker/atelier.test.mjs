@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import server from './index.js';
-import { relativeDay } from '../frontend/data.js';
+import { relativeDay, today } from '../frontend/data.js';
 import { localDatabase, localBucket } from '../scripts/local-data.mjs';
 
-function setup(t) {
-  const DB = localDatabase();
+function setup(t,DB = localDatabase()) {
   t.after(() => DB.close());
   const env = {DB,BUCKET:localBucket(),STUDIO_OWNER_EMAIL:'owner@atelier.test'};
   const signIn = {'oai-authenticated-user-id':'owner-id','oai-authenticated-user-email':'owner@atelier.test'};
@@ -41,6 +44,125 @@ function setup(t) {
   }
   return {http, endpoint, intake, create, quote, accept, confirm, confirmed, DB};
 }
+
+test('production migrates legacy records once and leaves standalone projects alone', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(),'karimi-upgrade-'));
+  const path = join(directory,'atelier.sqlite');
+  const old = new DatabaseSync(path);
+  old.exec(readFileSync(new URL('../drizzle/0000_atelier.sql',import.meta.url),'utf8'));
+  const id = 'KAR-1111111111111111';
+  const projectId = 'P-1111111111111111';
+  const token = 'a'.repeat(48);
+  const created = new Date().toISOString();
+  const target = relativeDay(5);
+  old.prepare(`INSERT INTO enquiries(id,request_id,client_key,kind,name,contact,title,note,target_day,stage,
+    quote_version,total,deposit,quote_note,created,updated)
+    VALUES (?,?,?,'commission','Fictional','fake@example.com','Legacy commission','Keep my brief',?,'confirmed',
+    1,100000,30000,'Keep my quote',?,?)`).run(id,crypto.randomUUID(),token,target,created,created);
+  old.prepare('INSERT INTO projects(id,enquiry_id,title,target_day,tasks,created) VALUES (?,?,?,?,?,?)')
+    .run(projectId,id,'Legacy commission',target,'[{"title":"Legacy step","done":true}]',created);
+  old.prepare(`INSERT INTO payments VALUES ('PAY-legacy',?,'deposit',30000,'legacy-reference','cash','owner-id',?)`).run(id,created);
+  old.prepare(`INSERT INTO bookings VALUES ('F-legacy',?,?,600,30,'booked',?)`).run(id,relativeDay(2),created);
+  old.close();
+
+  let db = localDatabase(path);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM commission_production').first().count,1);
+  db.close();
+  db = localDatabase(path);
+  const {http} = setup(t,db);
+  t.after(() => rmSync(directory,{recursive:true,force:true}));
+  const existing = await ok(await http('/api/v2/studio/projects/'+projectId+'/production',{studio:true}));
+  assert.equal(existing.brief,'Keep my brief');
+  assert.equal(existing.finances.balanceMinor,70000);
+  assert.equal(existing.dueDay,target);
+  assert.equal(existing.booking.id,'F-legacy');
+  assert.equal((await ok(await http('/api/client',{token}))).record.quote.note,'Keep my quote');
+  const studio = await ok(await http('/api/studio',{studio:true}));
+  assert.deepEqual(studio.projects[0].tasks,[{title:'Legacy step',done:true}]);
+  assert.equal(studio.productionToday.length,1);
+  const {id:standalone} = await ok(await http('/api/studio/projects',{studio:true,data:{title:'Editorial',task:'Shoot the collection'}}),201);
+  assert.equal((await http('/api/v2/studio/projects/'+standalone+'/production',{studio:true})).status,404);
+});
+
+test('production reaches paid handover with private history, scoped approvals and atomic retries', async (t) => {
+  const {http,confirmed,DB,endpoint} = setup(t);
+  const commission = await confirmed('commission','production-deposit');
+  const other = await confirmed('commission','another-deposit');
+  const projects = await ok(await http('/api/studio',{studio:true}));
+  const project = projects.projects.find((row) => row.enquiry===commission.id);
+  const base = '/api/v2/studio/projects/'+project.id+'/';
+  const readDetail = async () => ok(await http(base+'production',{studio:true}));
+  const request = (path,data,method) => http(path,{studio:true,data,method});
+  const dataFor = async (fields) => ({commandId:crypto.randomUUID(),revision:(await readDetail()).revision,...fields});
+  const write = async (action,fields,status=200) => ok(await request(base+action,await dataFor(fields),action==='production' ? 'PATCH' : 'POST'),status);
+  const ago = today();
+  const stage = (status,fields={}) => write('production',{status,nextAction:'Finish lining',actionDay:relativeDay(2),agreedDay:relativeDay(5),...fields});
+
+  assert.equal((await http(base+'production')).status,403);
+  assert.equal((await http(base+'measurements',{token:commission.clientKey,data:{}})).status,403);
+  await write('handover',{day:ago,method:'pickup'},409);
+  await stage('making');
+  const measure = await dataFor({unit:'cm',values:{bust:88.5,waist:68}});
+  const duplicates = await Promise.all([request(base+'measurements',measure),request(base+'measurements',measure)]);
+  assert.deepEqual(await ok(duplicates[0]),await ok(duplicates[1]));
+  assert.equal((await request(base+'measurements',{...measure,values:{waist:65}})).status,409);
+  await write('measurements',{unit:'in',values:{bust:35,waist:27}});
+  const measurements = (await readDetail()).measurements;
+  assert.deepEqual(measurements.map(({version,unit,recordedBy}) => [version,unit,recordedBy]),[[2,'in','owner-id'],[1,'cm','owner-id']]);
+  await write('measurements',{unit:'in',values:{waist:500}},400);
+  await stage('fitting');
+  await http('/api/client/booking',{token:commission.clientKey,data:{day:relativeDay(1),time:'10:00',duration:30}}).then((r) => ok(r));
+  const bookingId = (await readDetail()).booking.id;
+  const fitting = await write('fitting-notes',{day:ago,bookingId,issue:'Private fitting issue',alteration:'Adjust hem',decision:'open'});
+  await write('production',{status:'finishing',agreedDay:relativeDay(5)},409);
+  await write('fitting-notes',{day:ago,bookingId,supersedes:fitting.id,issue:'Private corrected note',alteration:'Adjust hem',decision:'agreed'});
+  assert.equal((await readDetail()).fittings.at(-1).superseded,1);
+  await stage('finishing');
+
+  const cost = await dataFor({category:'material',basis:'actual',amount:'150.50',description:'Private material entry'});
+  assert.deepEqual(await ok(await request(base+'costs',cost)),await ok(await request(base+'costs',cost)));
+  await write('costs',{category:'labour',basis:'actual',amount:'300',description:'Sewing'});
+  await write('costs',{category:'delivery',basis:'estimate',amount:'55',description:'Delivery estimate'});
+
+  const offer = await write('change-orders',{scope:'Shorter hem, updated schedule',total:'3500.25',day:relativeDay(6)});
+  const approve = '/api/v2/client/change-orders/'+offer.id+'/accept';
+  const decision = await dataFor({});
+  assert.equal((await http(approve,{token:other.clientKey,data:decision})).status,404);
+  assert.equal((await http(approve,{token:commission.clientKey,data:{...decision,revision:decision.revision-1}})).status,409);
+  assert.equal((await http(approve,{token:commission.clientKey,data:decision,headers:{Origin:'https://elsewhere.test'}})).status,403);
+  await write('quality-checks',{result:'pass'},409);
+  const approvals = await Promise.all([http(approve,{token:commission.clientKey,data:decision}),http(approve,{token:commission.clientKey,data:decision})]);
+  assert.deepEqual(await ok(approvals[0]),await ok(approvals[1]));
+  const client = await ok(await http('/api/client',{token:commission.clientKey}));
+  assert.equal(client.production.changes[0].currentTotalMinor,850050);
+  assert.equal(client.production.totalMinor,350025);
+  assert.equal(client.production.balanceMinor,-50000);
+  assert.equal(client.record.quote.total,8500.5);
+  assert.doesNotMatch(JSON.stringify(client),/Private fitting issue|Private material entry|measurements|costs|recordedBy/);
+  assert.equal((await request(endpoint(commission.id,'balance'),{method:'cash',reference:'legacy-after-change'})).status,409);
+  await write('settlements',{kind:'refund',amount:'500.01',method:'mpesa',reference:'credit-excess'},409);
+  await write('settlements',{kind:'refund',amount:'500',method:'cash',reference:'PRODUCTION-DEPOSIT'},409);
+  assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM commission_settlements').first().count,0);
+
+  const ready = await dataFor({status:'ready',agreedDay:relativeDay(6)});
+  await ok(await request(base+'production',ready,'PATCH'),409);
+  await write('quality-checks',{result:'rework',notes:'Secure inside seam'});
+  await write('quality-checks',{result:'pass'});
+  await write('production',{status:'ready',agreedDay:relativeDay(6)});
+  await write('handover',{day:ago,method:'delivery'},409);
+  await write('settlements',{kind:'refund',amount:'500',method:'mpesa',reference:'refund-verified'});
+  const handover = await dataFor({day:ago,method:'delivery',reference:'Fictional tracking'});
+  const completed = await ok(await request(base+'handover',handover));
+  assert.deepEqual(await ok(await request(base+'handover',handover)),completed);
+  const final = await readDetail();
+  assert.equal(final.status,'delivered');
+  assert.equal(final.finances.contributionMinor,304975);
+  assert.equal(final.finances.balanceMinor,0);
+  assert.equal(final.handover.handed_over_by,'owner-id');
+  assert.equal((await http('/api/client/booking',{token:commission.clientKey,data:{day:relativeDay(2),time:'10:00',duration:30}})).status,409);
+  assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM commission_handovers').first().count,1);
+  assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM payments').first().count,2);
+});
 
 async function ok(response,status=200) {
   const result = await response.json();

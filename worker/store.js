@@ -21,13 +21,13 @@ const clientKeyPattern = /^[a-f0-9]{48}$/;
 const uploadPattern = /^upload-[a-f0-9]{32}$/;
 const requestPattern = /^[a-f0-9-]{36}$/;
 
-function input(value, max, label, minimum = 1) {
+export function input(value, max, label, minimum = 1) {
   const clean = typeof value === 'string' ? value.trim() : '';
   if (clean.length < minimum || clean.length > max) invalid('Enter ' + label + '.');
   return clean;
 }
 
-function dateInput(value, required = false) {
+export function dateInput(value, required = false) {
   if (!value && !required) return null;
   if (typeof value !== 'string' || !/^20\d\d-\d\d-\d\d$/.test(value)) invalid('Choose a valid date.');
   const date = new Date(value + 'T12:00:00Z');
@@ -35,7 +35,7 @@ function dateInput(value, required = false) {
   return value;
 }
 
-function cents(value, label, min = 0) {
+export function cents(value, label, min = 0) {
   if (typeof value !== 'string' || !/^\d{1,8}(?:\.\d{1,2})?$/.test(value.trim())) invalid('Enter a valid ' + label + ' in KSh.');
   const [shillings, fraction = ''] = value.trim().split('.');
   const amount = Number(shillings) * 100 + Number(fraction.padEnd(2,'0'));
@@ -43,7 +43,7 @@ function cents(value, label, min = 0) {
   return amount;
 }
 
-function revision(value) {
+export function revision(value) {
   if (!Number.isSafeInteger(value) || value < 0) invalid('Refresh the page and try again.');
   return value;
 }
@@ -55,7 +55,7 @@ const marks = (status) => {
 const dateOf = (iso) => iso ? iso.slice(0,10) : undefined;
 const clock = (minutes) => String(Math.floor(minutes / 60)).padStart(2,'0') + ':' + String(minutes % 60).padStart(2,'0');
 
-function bookingView(row) {
+export function bookingView(row) {
   return row && { id:row.id, enquiry:row.enquiry_id, day:row.day, time:clock(row.start), duration:row.duration };
 }
 
@@ -377,7 +377,7 @@ export class AtelierStore {
   }
 }
 
-function paymentInput(data) {
+export function paymentInput(data) {
   const method = data.method;
   if (!['mpesa','cash','bank'].includes(method)) invalid('Choose how the payment was received.');
   const reference = input(data.reference,45,'a unique payment reference',3);

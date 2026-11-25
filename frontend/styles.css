@@ -373,3 +373,15 @@ legend{font-size:12px;font-weight:650;padding:0;margin-bottom:7px}
 button:disabled{cursor:wait;opacity:.67}
 .page-loading{padding:32px var(--gutter);color:var(--muted)}
 .payment-heading{margin-top:16px;font-size:22px}
+
+.production-form{display:grid;gap:12px;margin:12px 0}
+.production-form label{display:grid;gap:5px;font-weight:600}
+.production-form label[hidden]{display:none}
+.production-form input,.production-form select,.production-form textarea{max-width:100%;min-width:0}
+.production-form textarea{min-height:70px}
+.production-form button{justify-self:start}
+.production-history{padding:0;list-style:none}
+.production-history li{border-top:1px solid var(--rule);padding:10px 0;overflow-wrap:anywhere}
+.production-summary{display:grid;gap:8px}
+.production-summary dt{font-weight:700}
+.production-summary dd{margin:2px 0 0;overflow-wrap:anywhere}

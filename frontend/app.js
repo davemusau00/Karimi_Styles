@@ -3,22 +3,23 @@ import {
   kindNames, stages, services, photoOptions, slots, appointmentTypes, durations,
 
 } from './data.js';
+import { clientProductionPanel, productionFormData, productionPage, todayProductionRows } from './production.js';
 
-const state = {website:defaultHomepage,looks:[],enquiries:[],projects:[],bookings:[],studio:false,client:null};
+const state = {website:defaultHomepage,looks:[],enquiries:[],projects:[],bookings:[],studio:false,client:null,production:null,productionToday:[]};
 const findEnquiry = (id) => state.enquiries.find((row) => row.id === id);
 const findFitting = (id) => state.bookings.find((row) => row.enquiry === id);
-const signIn = '/signin-with-chatgpt?return_to=%2F%23studio%2Ftoday';
+const signIn = '/studio/signin';
 const route = () => location.hash.slice(1).split('/');
 const activeClient = () => route()[0] === 'client' ? route()[1] : null;
 const enquiryURL = (id, action) => '/api/studio/enquiries/' + encodeURIComponent(id) + '/' + action;
 const appointmentURL = (id, action) => activeClient() ? '/api/client/' + action : enquiryURL(id,action);
 let routeRevision = 0;
 
-async function api(path, data, token) {
+async function api(path, data, token, method = data === undefined ? 'GET' : 'POST') {
   const headers = {Accept:'application/json'};
   if (token) headers['X-Client-Key'] = token;
   if (data !== undefined) headers['Content-Type'] = 'application/json';
-  return readApi(await fetch(path,{headers,method:data === undefined ? 'GET' : 'POST',body:data === undefined ? undefined : JSON.stringify(data)}));
+  return readApi(await fetch(path,{headers,method,body:data === undefined ? undefined : JSON.stringify(data)}));
 }
 
 async function readApi(response) {
@@ -248,7 +249,9 @@ function studioShell(page, body) {
       <div class="sidebar-footer"><a href="#home">${icon('up')} <span>View website</span></a></div>
     </aside>
     <div class="studio-content"><header class="studio-header"><div class="studio-location">Karimi Studio <span>/</span> ${navNames.find(([key]) => key === page)?.[1] || 'Today'}</div>
-      <a class="studio-mobile-site text-button" href="#home">Website ${icon('up')}</a><button class="button primary button-small studio-new" type="button" data-action="internal-new">${icon('plus')} <span>New enquiry</span></button>
+      <a class="studio-mobile-site text-button" href="#home">Website ${icon('up')}</a>
+      ${state.internalSignIn ? '<form action="/studio/signout" method="post"><button class="text-button" type="submit">Sign out</button></form>' : ''}
+      <button class="button primary button-small studio-new" type="button" data-action="internal-new">${icon('plus')} <span>New enquiry</span></button>
     </header><main id="main" class="workspace" tabindex="-1">${body}</main></div>
   </div>`;
 }
@@ -281,19 +284,24 @@ function panel(title, action, body) {
 
 function renderToday() {
   const needsAttention = state.enquiries.filter((item) => ['new','accepted'].includes(item.stage));
-  const due = state.enquiries.filter((item) => item.stage === 'accepted');
+  const due = state.enquiries.filter((item) => item.stage === 'accepted' && item.quote?.deposit > 0);
   const upcoming = state.bookings.filter((item) => item.day >= today()).sort((a,b) => (a.day+a.time).localeCompare(b.day+b.time));
-  const active = state.projects.filter((item) => item.tasks.some((task) => !task.done));
+  const activeProduction = state.productionToday.filter(({status}) => !['delivered','cancelled'].includes(status));
+  const outstanding = state.productionToday.filter(({status,balanceMinor,paidMinor}) =>
+    status==='cancelled' ? balanceMinor!==0 || paidMinor!==0 : balanceMinor!==0);
+  const active = state.projects.filter((item) => item.kind!=='commission' && item.tasks.some((task) => !task.done));
   const stats = [
     ['New enquiries', state.enquiries.filter((item) => item.stage === 'new').length, 'mail', 'enquiries'],
     ['Upcoming bookings', upcoming.length, 'calendar', 'calendar'],
-    ['Active projects', active.length, 'layers', 'projects'],
+    ['Active projects', active.length+activeProduction.length, 'layers', 'projects'],
   ];
   return `<div class="workspace-intro"><div><span class="small-label">${officeDate(today())}</span><h1>Today in the studio</h1><p>Pick up the next enquiry, booking or piece in progress.</p></div></div>
     <div class="studio-stats">${stats.map(([name,value,glyph,dest]) => `<a href="${link('studio',dest)}" class="stat"><span class="stat-top"><span>${name}</span>${icon(glyph)}</span><strong>${value}</strong></a>`).join('')}</div>
     <div class="workspace-grid">
       ${panel('Needs your attention', '<a class="text-button" href="#studio/enquiries">All enquiries ' + icon('arrow') + '</a>', needsAttention.slice(0,4).map(enquiryRow).join('') || empty('You’re caught up.'))}
       ${panel('Coming up', '<a class="text-button" href="#studio/calendar">Calendar ' + icon('arrow') + '</a>', upcoming.slice(0,4).map(bookingRow).join('') || empty('No upcoming bookings.'))}
+      ${panel('Commission production', '', todayProductionRows(activeProduction) || empty('No active commissions.'))}
+      ${panel('Balances and refunds', '', todayProductionRows(outstanding) || empty('No balances or refunds to review.'))}
       ${panel('In progress', '<a class="text-button" href="#studio/projects">All projects ' + icon('arrow') + '</a>', active.slice(0,4).map(projectRow).join('') || empty('No active projects.'))}
       ${panel('Deposits to verify', '', due.map(enquiryRow).join('') || empty('No deposits to verify.'))}
     </div>`;
@@ -339,7 +347,7 @@ function renderEnquiry(id) {
     <div class="button-group">
       ${editQuote ? `<button type="button" class="button primary" data-action="quote" data-id="${attr(id)}">${mainAction} ${icon('arrow')}</button>` : ''}
       ${record.stage === 'accepted' ? `<button type="button" class="button primary" data-action="deposit" data-id="${attr(id)}">${record.quote.deposit > 0 ? 'Record deposit' : 'Confirm project'} ${icon('arrow')}</button>` : ''}
-      ${record.stage === 'confirmed' && !record.balance && record.quote.total > record.quote.deposit ? `<button class="button outline" type="button" data-action="balance" data-id="${attr(id)}">Record balance</button>` : ''}
+      ${record.stage === 'confirmed' && record.kind !== 'commission' && !record.balance && record.quote.total > record.quote.deposit ? `<button class="button outline" type="button" data-action="balance" data-id="${attr(id)}">Record balance</button>` : ''}
       ${record.projectId ? `<a class="button outline" href="${link('studio','projects',record.projectId)}">Open project ${icon('arrow')}</a>` : ''}
     </div></section>
     ${appointment ? `<section class="panel padded"><h2>${capital(appointment)}</h2>
@@ -383,7 +391,8 @@ function projectsPage(id) {
     <div class="workspace-grid"><section class="panel padded"><div class="calendar-heading"><h2>Steps to finish</h2>${badge(count + '/' + project.tasks.length + ' complete')}</div>
     <div class="progress"><b style="width:${count / project.tasks.length * 100}%"></b></div>
     <ul class="checklist">${project.tasks.map((task,index) => `<li><label><input type="checkbox" data-project="${attr(id)}" data-task="${index}" ${task.done ? 'checked' : ''}><span>${escape(task.title)}</span></label></li>`).join('')}</ul>
-    <button type="button" class="text-button" data-action="add-step" data-id="${attr(id)}">${icon('plus')} Add a step</button></section>
+    <button type="button" class="text-button" data-action="add-step" data-id="${attr(id)}">${icon('plus')} Add a step</button>
+    ${project.kind==='commission' ? `<a class="text-button" href="${link('studio','projects',id)}">Open production ${icon('arrow')}</a>` : ''}</section>
     <section class="panel padded"><h2>Project details</h2>
     ${project.enquiry ? `<p>Client <strong>${escape(findEnquiry(project.enquiry)?.name)}</strong></p><p>${fitting ? displayBooking(fitting) : 'No appointment booked.'}</p><a class="text-button" href="${link('studio','enquiries',project.enquiry)}">Open enquiry ${icon('arrow')}</a>` : '<p>Prepare the collection for its public release.</p><a class="text-button" href="#studio/website">Open website editor ' + icon('arrow') + '</a>'}
     </section></div>`;
@@ -522,10 +531,11 @@ function showFitting(id) {
 }
 
 function renderClient() {
-  const {record, booking:fitting, paymentInstructions} = state.client;
+  const {record, booking:fitting, paymentInstructions, production} = state.client;
   const id = record.id;
   const appointment = appointmentTypes[record.kind]?.name;
-  const canBook = appointment === 'fitting';
+  const commissionClosed = ['cancelled','delivered'].includes(production?.status);
+  const canBook = appointment === 'fitting' && !commissionClosed;
   const booked = !!fitting;
   const milestones = [
     ['Enquiry received', true],
@@ -546,10 +556,11 @@ function renderClient() {
     <ol class="milestones">${milestones.map(([title,done]) => `<li class="${done ? 'complete' : ''}"><span>${done ? icon('check') : ''}</span>${title}</li>`).join('')}</ol>
     <div class="workspace-grid">
     <section class="panel padded"><h2>Your brief</h2><p><strong>${escape(record.name)}</strong> · ${kindNames[record.kind]}</p><p class="brief">${escape(record.note)}</p>${record.date ? `<p>Preferred date <strong>${officeDate(record.date)}</strong></p>` : ''}</section>
-    ${record.quote ? `<section class="panel padded"><h2>Your quote</h2>${quoteBreakdown(record)}
+    ${record.quote ? `<section class="panel padded"><h2>${production ? 'Original quote' : 'Your quote'}</h2>${quoteBreakdown(record)}
        ${paymentInstructions ? `<h3 class="payment-heading">How to pay the deposit</h3><p class="brief">${escape(paymentInstructions)}</p>` : ''}
        ${record.stage === 'quoted' ? `<button type="button" class="button primary" data-action="accept" data-id="${attr(id)}">Accept quote ${icon('check')}</button>` : ''}</section>` : ''}
-    ${record.stage === 'confirmed' && appointment ? `<section class="panel padded"><h2>Your ${appointment}</h2>
+    ${clientProductionPanel(production)}
+    ${record.stage === 'confirmed' && appointment && !commissionClosed ? `<section class="panel padded"><h2>Your ${appointment}</h2>
        <p>${fitting ? '<strong>' + displayBooking(fitting) + '</strong>' : canBook ? 'Choose a time that works for you.' : 'Your time will appear here once the studio books it.'}</p>
        ${canBook ? `<button type="button" class="button primary" data-action="fitting" data-id="${attr(id)}">${fitting ? 'Reschedule fitting' : 'Book a fitting'} ${icon('calendar')}</button>` : ''}</section>` : ''}
     </div>${state.studio ? `<a class="text-button client-demo" href="${link('studio','enquiries',record.id)}">Open in Studio ${icon('up')}</a>` : ''}
@@ -563,7 +574,7 @@ function paint() {
     const key = navNames.some(([name]) => name === page) ? page : 'today';
     const pages = {
       today:renderToday, enquiries:() => id ? renderEnquiry(id) : renderEnquiries(),
-      calendar:calendarPage, projects:() => projectsPage(id), website:websitePage,
+      calendar:calendarPage, projects:() => state.production ? productionPage(state.production) : projectsPage(id), website:websitePage,
     };
     app.innerHTML = studioShell(key,pages[key]());
   } else if (area === 'client') {
@@ -584,7 +595,7 @@ function renderError(error, area) {
 }
 
 async function render({preserveScroll = false} = {}) {
-  const [area,page] = route();
+  const [area,page,id,subpage] = route();
   if (area === 'main') {
     document.getElementById('main')?.focus();
     return;
@@ -598,11 +609,17 @@ async function render({preserveScroll = false} = {}) {
   try {
     const content = await api(area === 'studio' ? '/api/studio' : '/api/content');
     const client = area === 'client' ? await api('/api/client',undefined,page) : null;
+    const production = area==='studio' && page==='projects' && subpage!=='checklist'
+      && content.productionToday?.some((entry) => entry.id===id)
+      ? await api('/api/v2/studio/projects/'+encodeURIComponent(id)+'/production') : null;
     if (revision !== routeRevision) return;
     Object.assign(state,{
       ...content,
       studio:area === 'studio' || content.studio,
       client,
+      production,
+      productionToday:content.productionToday || [],
+      internalSignIn:Boolean(content.internalSignIn),
       enquiries:content.enquiries || (client ? [client.record] : []),
       bookings:content.bookings || (client?.booking ? [client.booking] : []),
       projects:content.projects || [],
@@ -708,6 +725,11 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   const target = event.target;
+  if (target.matches('[data-production] [name="status"]')) {
+    const reason = target.form.querySelector('[data-cancellation]');
+    reason.hidden = target.value!=='cancelled';
+    reason.querySelector('textarea').required = !reason.hidden;
+  }
   if (target.matches('#fitting-form [name="day"], #fitting-form [name="duration"]')) void refreshSlots(target.form);
   if (target.matches('[data-project][data-task]')) {
     const done = target.checked;
@@ -730,6 +752,11 @@ function submitError(form, message) {
 }
 
 async function submitForm(form) {
+  if (form.matches('[data-production]')) {
+    await api(form.dataset.path,productionFormData(form),form.hasAttribute('data-client') ? activeClient() : null,
+      form.dataset.method || 'POST');
+    return 'Commission updated.';
+  }
   const inputs = new FormData(form);
   const read = (name) => String(inputs.get(name) ?? '').trim();
   const fields = (...names) => Object.fromEntries(names.map((name) => [name,read(name)]));
@@ -799,7 +826,7 @@ async function submitForm(form) {
 
 document.addEventListener('submit', async (event) => {
   const form = event.target;
-  if (!form.matches('#request-form, #quote-form, #payment-form, #fitting-form, #cancel-form, #home-form, #look-form, #project-form, #step-form')) return;
+  if (!form.matches('#request-form, #quote-form, #payment-form, #fitting-form, #cancel-form, #home-form, #look-form, #project-form, #step-form, [data-production]')) return;
   event.preventDefault();
   const button = form.querySelector('[type="submit"]');
   if (button.disabled) return;

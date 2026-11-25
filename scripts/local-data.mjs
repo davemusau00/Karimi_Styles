@@ -4,8 +4,22 @@ import { readFileSync } from 'node:fs';
 export function localDatabase(path = ':memory:') {
   const database = new DatabaseSync(path);
   database.exec('PRAGMA foreign_keys=ON');
-  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='website'").get()) {
-    database.exec(readFileSync(new URL('../drizzle/0000_atelier.sql',import.meta.url),'utf8'));
+  database.exec('PRAGMA busy_timeout=5000');
+  const journal = JSON.parse(readFileSync(new URL('../drizzle/meta/_journal.json',import.meta.url),'utf8'));
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const version = database.prepare('PRAGMA user_version').get().user_version;
+    if (version > journal.entries.length) throw new Error('This database requires a newer Karimi release.');
+    for (const {idx,tag} of journal.entries.slice(version)) {
+      const existingBaseline = idx === 0 && database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='website'").get();
+      if (!existingBaseline) database.exec(readFileSync(new URL('../drizzle/' + tag + '.sql',import.meta.url),'utf8'));
+      database.exec('PRAGMA user_version=' + (idx+1));
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    database.close();
+    throw error;
   }
 
   function prepare(sql) {
