@@ -10,7 +10,7 @@ import { localDatabase, localBucket } from '../scripts/local-data.mjs';
 
 function setup(t,DB = localDatabase()) {
   t.after(() => DB.close());
-  const env = {DB,BUCKET:localBucket(),STUDIO_OWNER_EMAIL:'owner@atelier.test'};
+  const env = {DB,BUCKET:localBucket(),STUDIO_OWNER_EMAIL:'owner@atelier.test',CLIENT_LINK_SECRET:'7'.repeat(64)};
   const signIn = {'oai-authenticated-user-id':'owner-id','oai-authenticated-user-email':'owner@atelier.test'};
   const http = (path,{data,token,studio,headers,method,body} = {}) => {
     const options = {headers:{...headers,...(studio ? signIn : {}),...(token ? {'X-Client-Key':token} : {})}};
@@ -77,11 +77,98 @@ test('production migrates legacy records once and leaves standalone projects alo
   assert.equal(existing.dueDay,target);
   assert.equal(existing.booking.id,'F-legacy');
   assert.equal((await ok(await http('/api/client',{token}))).record.quote.note,'Keep my quote');
+  assert.equal(db.prepare('SELECT client_key FROM enquiries WHERE id=?').bind(id).first().client_key,'retired:'+id);
+  const migrated = db.prepare('SELECT source,token_digest FROM enquiry_client_links WHERE enquiry_id=?').bind(id).first();
+  assert.equal(migrated.source,'legacy');
+  assert.equal(migrated.token_digest.length,64);
+  assert.notEqual(migrated.token_digest,token);
   const studio = await ok(await http('/api/studio',{studio:true}));
   assert.deepEqual(studio.projects[0].tasks,[{title:'Legacy step',done:true}]);
   assert.equal(studio.productionToday.length,1);
   const {id:standalone} = await ok(await http('/api/studio/projects',{studio:true,data:{title:'Editorial',task:'Shoot the collection'}}),201);
   assert.equal((await http('/api/v2/studio/projects/'+standalone+'/production',{studio:true})).status,404);
+});
+
+test('quote deadlines and enquiry follow-ups preserve version history and private scope',async (t) => {
+  const {http,create,quote,accept,DB,endpoint} = setup(t);
+  const enquiry = await create();
+  const another = await create();
+  const deadline = relativeDay(6);
+  const fields = {total:'3100.05',deposit:'0',note:'Agreed bespoke work',validUntil:deadline,version:0};
+  await ok(await quote(enquiry,fields));
+  const documentPath = '/api/v2/client/enquiry/quotes/1';
+  assert.equal((await http(documentPath)).status,404);
+  assert.equal((await http(documentPath,{token:another.clientKey})).status,404);
+  const document = await http(documentPath,{token:enquiry.clientKey});
+  assert.equal(document.status,200);
+  assert.equal(document.headers.get('cache-control'),'private, no-store');
+  assert.match(document.headers.get('content-disposition'),/attachment.*-v1\.txt/);
+  assert.match(await document.text(),/Total: KSh 3100\.05/);
+
+  const path = '/api/v2/studio/enquiries/'+enquiry.id+'/follow-up';
+  const followup = {source:'instagram',nextAction:'Call after rehearsal',dueDay:today(),outcomeReason:'Internal notes',revision:1};
+  assert.equal((await http(path,{method:'PUT',data:followup,token:enquiry.clientKey})).status,403);
+  const saved = await ok(await http(path,{method:'PUT',data:followup,studio:true}));
+  assert.equal(saved.revision,2);
+  assert.equal((await http(path,{method:'PUT',data:followup,studio:true})).status,409);
+
+  const expired = '2020-01-01T21:00:00.000Z';
+  DB.prepare('UPDATE enquiries SET quote_expires_at=? WHERE id=?').bind(expired,enquiry.id).run();
+  const expiredResponse = await http('/api/client',{token:enquiry.clientKey});
+  const client = await ok(expiredResponse);
+  assert.equal(client.record.quote.expired,true);
+  assert.doesNotMatch(JSON.stringify(client),/Internal notes|Call after rehearsal|instagram|token_digest/);
+  assert.equal((await accept(enquiry,1)).status,409);
+  const ask = () => http('/api/client/request-quote',{token:enquiry.clientKey,data:{version:1}});
+  await ok(await ask());
+  await ok(await ask());
+  const studio = (await ok(await http('/api/studio',{studio:true}))).enquiries.find(({id}) => id===enquiry.id);
+  assert.equal(studio.quote.updateRequested,true);
+  assert.equal(studio.followup.revision,3);
+  await ok(await http(endpoint(enquiry.id,'quote'),{studio:true,data:{...fields,total:'3200.05',version:1}}));
+  assert.equal((await accept(enquiry,1)).status,409);
+  assert.equal((await http(documentPath,{token:enquiry.clientKey})).status,404);
+  await ok(await accept(enquiry,2));
+  await ok(await accept(enquiry,2));
+  assert.deepEqual(DB.prepare('SELECT version,total,expires_at FROM quote_revisions WHERE enquiry_id=? ORDER BY version')
+    .bind(enquiry.id).all().results.map(({version,total,expires_at}) => [version,total,expires_at]),
+  [[1,310005,deadline+'T21:00:00.000Z'],[2,320005,deadline+'T21:00:00.000Z']]);
+});
+
+test('replacing and revoking links blocks every old client route and persists only digests',async (t) => {
+  const {http,create,intake,DB,quote} = setup(t);
+  const data = intake();
+  const original = await ok(await http('/api/enquiries',{data}),201);
+  const other = await create();
+  await ok(await quote(original));
+  const root = '/api/v2/studio/enquiries/'+original.id+'/client-links';
+  const payload = {currentLinkId:original.linkId,validUntil:relativeDay(20),commandId:crypto.randomUUID()};
+  const replace = (body,studio=true) => http(root,{data:body,studio});
+  assert.equal((await replace(payload,false)).status,403);
+  const [first,second] = await Promise.all([replace(payload),replace(payload)]);
+  const replacement = await ok(first,201);
+  assert.deepEqual(await ok(second,201),replacement);
+  assert.notEqual(replacement.clientKey,original.clientKey);
+  assert.equal((await replace({...payload,commandId:crypto.randomUUID()})).status,409);
+  assert.equal((await replace({...payload,validUntil:relativeDay(21)})).status,409);
+  assert.equal((await http('/api/client',{token:replacement.clientKey})).status,200);
+  for (const [path,data] of [['/api/client'],['/api/client/accept',{version:1}],
+    ['/api/client/booking',{day:relativeDay(3),time:'10:00',duration:30}],
+    ['/api/v2/client/change-orders'],['/api/v2/client/enquiry/quotes/1']]) {
+    assert.equal((await http(path,{token:original.clientKey,data})).status,404,path);
+  }
+  assert.equal((await ok(await http('/api/enquiries',{data}),201)).clientKey,null);
+  const studioResponse = await ok(await http('/api/studio',{studio:true}));
+  assert.doesNotMatch(JSON.stringify(studioResponse),new RegExp(replacement.clientKey+'|'+original.clientKey));
+  assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM enquiry_client_links WHERE enquiry_id=?').bind(original.id).first().count,2);
+  const wrong = '/api/v2/studio/enquiries/'+other.id+'/client-links/'+replacement.id+'/revoke';
+  assert.equal((await http(wrong,{data:{},studio:true})).status,404);
+  await ok(await http(root+'/'+replacement.id+'/revoke',{studio:true,data:{}}));
+  await ok(await http(root+'/'+replacement.id+'/revoke',{studio:true,data:{}}));
+  assert.equal((await replace(payload)).status,409);
+  assert.equal((await http('/api/client',{token:replacement.clientKey})).status,404);
+  assert.equal((await http('/api/client',{token:other.clientKey})).status,200);
+  assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM enquiries WHERE length(client_key)=48').first().count,0);
 });
 
 test('production reaches paid handover with private history, scoped approvals and atomic retries', async (t) => {

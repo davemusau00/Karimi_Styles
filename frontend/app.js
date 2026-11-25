@@ -12,6 +12,9 @@ const signIn = '/studio/signin';
 const route = () => location.hash.slice(1).split('/');
 const activeClient = () => route()[0] === 'client' ? route()[1] : null;
 const enquiryURL = (id, action) => '/api/studio/enquiries/' + encodeURIComponent(id) + '/' + action;
+const operationsURL = (id, action) => '/api/v2/studio/enquiries/' + encodeURIComponent(id) + '/' + action;
+const issuedClientLinks = new Map();
+const enquirySources = {website:'Website',whatsapp:'WhatsApp',instagram:'Instagram',referral:'Referral',direct:'Direct contact',other:'Other'};
 const appointmentURL = (id, action) => activeClient() ? '/api/client/' + action : enquiryURL(id,action);
 let routeRevision = 0;
 
@@ -120,7 +123,7 @@ function publicHeader() {
       <a href="#home/collection">Collection</a><a href="#home/atelier">Atelier</a>
       <a href="#home/bookings">Book Karimi</a><a href="#home/journal">Journal</a>
     </nav>
-    <a class="studio-entry" href="#studio/today">Studio ${icon('up')}</a>
+    <a class="studio-entry" href="${state.studio ? '#studio/today' : signIn}">Studio ${icon('up')}</a>
     <details class="public-menu"><summary aria-label="Menu">${icon('menu')}</summary>
       <nav aria-label="Mobile navigation"><a href="#home/collection">Collection</a><a href="#home/atelier">Atelier</a><a href="#home/bookings">Book Karimi</a><a href="#home/journal">Journal</a></nav>
     </details>
@@ -221,6 +224,7 @@ function requestForm(kind, lookId = '', internal = false) {
     <p>${escape(look ? 'For ' + look.title + '.' : description)}</p>
     <form id="request-form" data-kind="${attr(kind)}" data-look="${attr(lookId)}" data-internal="${internal}" data-request-id="${crypto.randomUUID()}">
       ${internal ? `<label>Enquiry type<select name="kind">${Object.entries(kindNames).map(([key,name]) => `<option value="${key}">${name}</option>`).join('')}</select></label>` : ''}
+      ${internal ? `<label>Source<select name="source" aria-label="Source">${sourceOptions('direct')}</select></label>` : ''}
       <div class="form-pair"><label>Name<input name="name" required maxlength="70" autocomplete="name" placeholder="Your name"></label>
         <label>Email or phone<input name="contact" required maxlength="96" placeholder="How to reach you"></label></div>
       <label>Enquiry title<input name="title" required maxlength="84" value="${look ? attr(look.title) : ''}" placeholder="e.g. A custom birthday look"></label>
@@ -234,9 +238,10 @@ function requestForm(kind, lookId = '', internal = false) {
 
 function requestSuccess(record) {
   openModal(`<div class="form-dialog success"><span class="success-mark">${icon('check')}</span>
-    <h2 id="dialog-title">Enquiry received</h2><p>Karimi has your brief for <strong>${escape(record.title)}</strong>. Keep your private link to check for a quote.</p>
-    <div class="button-group"><a class="button primary" href="${link('client',record.clientKey)}">View your enquiry ${icon('arrow')}</a>
-    <button class="text-button" type="button" data-action="copy-link" data-token="${attr(record.clientKey)}">Copy private link</button></div></div>`);
+    <h2 id="dialog-title">Enquiry received</h2><p>Karimi has your brief for <strong>${escape(record.title)}</strong>.
+    ${record.clientKey ? 'Keep your private link to check for a quote.' : 'Ask Studio for a current private link.'}</p>
+    ${record.clientKey ? `<div class="button-group"><a class="button primary" href="${link('client',record.clientKey)}">View your enquiry ${icon('arrow')}</a>
+    <button class="text-button" type="button" data-action="copy-link" data-token="${attr(record.clientKey)}">Copy private link</button></div>` : ''}</div>`);
 }
 
 const empty = (message, action = '') => `<div class="empty"><p>${escape(message)}</p>${action}</div>`;
@@ -285,6 +290,8 @@ function panel(title, action, body) {
 function renderToday() {
   const needsAttention = state.enquiries.filter((item) => ['new','accepted'].includes(item.stage));
   const due = state.enquiries.filter((item) => item.stage === 'accepted' && item.quote?.deposit > 0);
+  const followups = state.enquiries.filter(({stage,quote,followup}) => stage!=='closed' &&
+    (quote?.expired || quote?.updateRequested || (followup?.dueDay && followup.dueDay<=today())));
   const upcoming = state.bookings.filter((item) => item.day >= today()).sort((a,b) => (a.day+a.time).localeCompare(b.day+b.time));
   const activeProduction = state.productionToday.filter(({status}) => !['delivered','cancelled'].includes(status));
   const outstanding = state.productionToday.filter(({status,balanceMinor,paidMinor}) =>
@@ -299,6 +306,10 @@ function renderToday() {
     <div class="studio-stats">${stats.map(([name,value,glyph,dest]) => `<a href="${link('studio',dest)}" class="stat"><span class="stat-top"><span>${name}</span>${icon(glyph)}</span><strong>${value}</strong></a>`).join('')}</div>
     <div class="workspace-grid">
       ${panel('Needs your attention', '<a class="text-button" href="#studio/enquiries">All enquiries ' + icon('arrow') + '</a>', needsAttention.slice(0,4).map(enquiryRow).join('') || empty('You’re caught up.'))}
+      ${panel('Follow-ups and expired quotes','',followups.map((record) => `<a class="item-row" href="${link('studio','enquiries',record.id)}">
+        <span class="row-main"><strong>${escape(record.title)}</strong><small>${record.quote?.updateRequested ? 'Client requested a revised quote'
+          : record.quote?.expired ? 'Quote expired' : escape(record.followup.nextAction || 'Follow-up due')}</small></span>
+        ${record.followup?.dueDay ? `<span class="row-end">${formatDay(record.followup.dueDay)}</span>` : ''}</a>`).join('') || empty('No follow-ups due.'))}
       ${panel('Coming up', '<a class="text-button" href="#studio/calendar">Calendar ' + icon('arrow') + '</a>', upcoming.slice(0,4).map(bookingRow).join('') || empty('No upcoming bookings.'))}
       ${panel('Commission production', '', todayProductionRows(activeProduction) || empty('No active commissions.'))}
       ${panel('Balances and refunds', '', todayProductionRows(outstanding) || empty('No balances or refunds to review.'))}
@@ -320,7 +331,44 @@ function quoteBreakdown(record) {
     <div><span>Total</span><strong>${money(quote.total)}</strong></div>
     <div><span>${record.payment ? 'Deposit recorded' : 'Deposit'}</span><strong>${money(quote.deposit)}</strong></div>
     <div><span>${record.balance ? 'Balance paid' : 'Balance after deposit'}</span><strong>${money(quote.total - quote.deposit)}</strong></div>
-  </div>${quote.note ? `<p class="quote-note">${escape(quote.note)}</p>` : ''}`;
+  </div>${quote.note ? `<p class="quote-note">${escape(quote.note)}</p>` : ''}
+  ${quote.validUntil ? `<p class="subtle">${quote.expired ? 'Expired' : 'Valid through'} ${formatDay(quote.validUntil)}</p>` : ''}`;
+}
+
+function sourceOptions(source) {
+  return Object.entries(enquirySources).map(([key,label]) =>
+    `<option value="${key}" ${source===key ? 'selected' : ''}>${label}</option>`).join('');
+}
+
+function knownClientLink(record) {
+  const issued = issuedClientLinks.get(record.id);
+  return record.clientLink?.status==='active' && issued?.id===record.clientLink.id ? issued.token : null;
+}
+
+function enquiryOperations(record) {
+  const followup = record.followup || {};
+  const client = record.clientLink;
+  const token = knownClientLink(record);
+  const expiry = client && new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Nairobi'}).format(new Date(client.expiresAt));
+  return `<section class="panel padded"><h2>Follow-up</h2>
+    ${record.quote?.updateRequested ? '<p>The client asked for a revised quote.</p>' : ''}
+    <form class="production-form" id="followup-form" data-id="${attr(record.id)}">
+      <label>Source<select name="source" aria-label="Source"><option value="">Choose source</option>${sourceOptions(followup.source)}</select></label>
+      <label>Next action<input name="nextAction" maxlength="180" value="${attr(followup.nextAction)}"></label>
+      <label>Follow-up date<input type="date" name="dueDay" value="${attr(followup.dueDay)}"></label>
+      <label>Outcome or close reason<textarea name="outcomeReason" aria-label="Outcome or close reason" maxlength="300">${escape(followup.outcomeReason)}</textarea></label>
+      <div class="button-group"><button type="submit" class="button outline button-small">Save follow-up</button>
+      <button type="button" class="text-button" data-action="copy-reminder" data-id="${attr(record.id)}">Copy reminder</button></div>
+    </form>
+    </section>
+    <section class="panel padded"><h2>Private client link</h2>
+    <p>${client ? (client.status==='active' ? 'Active until '+escape(expiry)+' (Nairobi time).' : client.status==='expired' ? 'This link has expired.' : 'This link was revoked.') : 'No client link is available.'}</p>
+    ${token ? `<div class="button-group"><a class="text-button" href="${link('client',token)}">Open client view ${icon('up')}</a>
+      <button class="text-button" type="button" data-action="copy-link" data-token="${attr(token)}">Copy client link</button></div>` : ''}
+    <div class="button-group"><button type="button" class="button outline button-small" data-action="replace-link" data-id="${attr(record.id)}">
+      ${client?.status==='active' ? 'Replace client link' : 'Issue client link'}</button>
+      ${client?.status==='active' ? `<button type="button" class="text-button" data-action="revoke-link" data-id="${attr(record.id)}">Revoke link</button>` : ''}</div>
+    </section>`;
 }
 
 function renderEnquiry(id) {
@@ -336,10 +384,9 @@ function renderEnquiry(id) {
     <section class="panel padded"><h2>Client brief</h2><dl class="facts"><div><dt>Client</dt><dd>${escape(record.name)}</dd></div>
     <div><dt>Contact</dt><dd>${escape(record.contact)}</dd></div><div><dt>Preferred date</dt><dd>${formatDay(record.date)}</dd></div></dl>
     <p class="brief">${escape(record.note)}</p><div class="button-group">
-    <a class="text-button" href="${link('client',record.clientKey)}">Open client view ${icon('up')}</a>
-    <button class="text-button" type="button" data-action="copy-link" data-token="${attr(record.clientKey)}">Copy client link</button>
     ${['new','closed'].includes(record.stage) ? `<button class="text-button" type="button" data-action="enquiry-status" data-id="${attr(id)}">${record.stage === 'new' ? 'Close enquiry' : 'Reopen enquiry'}</button>` : ''}
     </div></section>
+    ${enquiryOperations(record)}
     <section class="panel padded"><h2>Quote & deposit</h2>
     ${record.quote ? quoteBreakdown(record) : '<p>Agree the cost, deposit and scope with the client.</p>'}
     ${record.payment ? `<p class="subtle">Deposit reference ${escape(record.payment.ref)} · ${formatDay(record.payment.date)}</p>` : ''}
@@ -463,6 +510,8 @@ function showQuote(id) {
       <div class="form-pair"><label>Total (KES)<input type="number" name="total" min="0.01" max="10000000" step="0.01" required value="${attr(quote.total)}"></label>
       <label>Deposit (KES)<input type="number" name="deposit" min="0" max="10000000" step="0.01" required value="${attr(quote.deposit ?? 0)}"></label></div>
       <label>What’s included<textarea name="note" required maxlength="600">${escape(quote.note)}</textarea></label>
+      <label>Valid through (Nairobi time)<input type="date" name="validUntil" required min="${today()}"
+        value="${attr(quote.validUntil>=today() ? quote.validUntil : relativeDay(14))}"></label>
       <p class="form-help">Send the client link after preparing the quote.</p>
       <button type="submit" class="button primary">Make quote available ${icon('arrow')}</button>
     </form></div>`);
@@ -545,7 +594,8 @@ function renderClient() {
   ];
   const lead = {
     new: 'Your brief is ready for Karimi to review. The quote will appear here once it’s prepared.',
-    quoted: 'Your quote is ready to review. Accept it when you’re happy with the details.',
+    quoted: record.quote?.expired ? 'This quote has expired. You can ask Karimi for an updated quote.'
+      : 'Your quote is ready to review. Accept it when you’re happy with the details.',
     accepted: record.quote?.deposit > 0 ? 'Quote accepted. Your project will be confirmed once the studio records the deposit.' : 'Quote accepted. The studio can now confirm your project.',
     confirmed: canBook && !booked ? 'Your project is confirmed. You can now book a fitting.' : 'Your project is confirmed.',
     closed: 'This enquiry is closed.',
@@ -558,7 +608,11 @@ function renderClient() {
     <section class="panel padded"><h2>Your brief</h2><p><strong>${escape(record.name)}</strong> · ${kindNames[record.kind]}</p><p class="brief">${escape(record.note)}</p>${record.date ? `<p>Preferred date <strong>${officeDate(record.date)}</strong></p>` : ''}</section>
     ${record.quote ? `<section class="panel padded"><h2>${production ? 'Original quote' : 'Your quote'}</h2>${quoteBreakdown(record)}
        ${paymentInstructions ? `<h3 class="payment-heading">How to pay the deposit</h3><p class="brief">${escape(paymentInstructions)}</p>` : ''}
-       ${record.stage === 'quoted' ? `<button type="button" class="button primary" data-action="accept" data-id="${attr(id)}">Accept quote ${icon('check')}</button>` : ''}</section>` : ''}
+       <div class="button-group">
+       ${record.stage==='quoted' && !record.quote.expired ? `<button type="button" class="button primary" data-action="accept" data-id="${attr(id)}">Accept quote ${icon('check')}</button>` : ''}
+       ${record.quote.expired ? record.quote.updateRequested ? '<p>Updated quote requested.</p>'
+         : '<button type="button" class="button primary" data-action="request-quote-update">Request updated quote</button>' : ''}
+       <button type="button" class="text-button" data-action="download-quote">Download quote</button></div></section>` : ''}
     ${clientProductionPanel(production)}
     ${record.stage === 'confirmed' && appointment && !commissionClosed ? `<section class="panel padded"><h2>Your ${appointment}</h2>
        <p>${fitting ? '<strong>' + displayBooking(fitting) + '</strong>' : canBook ? 'Choose a time that works for you.' : 'Your time will appear here once the studio books it.'}</p>
@@ -649,6 +703,51 @@ async function copyClientLink(token) {
   }
 }
 
+function showClientLinkForm(id,revoke=false) {
+  const record = findEnquiry(id);
+  if (!record) return;
+  const client = record.clientLink;
+  if (revoke && client?.status!=='active') return;
+  const title = revoke ? 'Revoke client link?' : client?.status==='active' ? 'Replace client link?' : 'Issue client link';
+  openModal(`<div class="form-dialog"><h2 id="dialog-title">${title}</h2>
+    <p>${revoke ? 'The client will lose access through this link immediately.'
+      : client?.status==='active' ? 'Send the new link to the client. The current link will stop working immediately.' : 'This link opens only this enquiry.'}</p>
+    <form id="${revoke ? 'revoke-link-form' : 'replace-link-form'}" data-id="${attr(id)}"
+      data-link-id="${attr(client?.id)}" data-command-id="${crypto.randomUUID()}">
+      ${revoke ? '' : `<label>Valid through (Nairobi time)<input name="validUntil" type="date" min="${today()}" value="${relativeDay(180)}" required></label>`}
+      <button class="button primary" type="submit">${revoke ? 'Revoke link' : 'Issue new link'}</button>
+    </form></div>`);
+}
+
+async function copyReminder(id) {
+  const record = findEnquiry(id);
+  if (!record) return;
+  const token = knownClientLink(record);
+  const reminder = 'Hi '+record.name+', I’m following up on your Karimi Styles enquiry about '+record.title+'.'
+    +(token ? '\n\nYou can check it here: '+location.origin+'/'+link('client',token) : '');
+  try {
+    await navigator.clipboard.writeText(reminder);
+    notify('Reminder copied.');
+  } catch {
+    openModal(`<div class="form-dialog"><h2 id="dialog-title">Copy reminder</h2>
+      <form><label>Reminder<textarea readonly>${escape(reminder)}</textarea></label></form></div>`);
+    dialog.querySelector('textarea').select();
+  }
+}
+
+async function downloadQuote(record) {
+  const response = await fetch('/api/v2/client/enquiry/quotes/'+record.quote.version,{
+    headers:{'X-Client-Key':activeClient()},
+  });
+  if (!response.ok) await readApi(response);
+  const objectURL = URL.createObjectURL(await response.blob());
+  const anchor = document.createElement('a');
+  anchor.href = objectURL;
+  anchor.download = 'karimi-quote-'+record.id+'-v'+record.quote.version+'.txt';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(objectURL),1000);
+}
+
 function confirmCancellation(id) {
   const record = findEnquiry(id);
   const appointment = appointmentTypes[record?.kind]?.name;
@@ -697,6 +796,9 @@ document.addEventListener('click', (event) => {
     case 'balance': showPayment(id,true); break;
     case 'fitting': showFitting(id); break;
     case 'copy-link': void copyClientLink(token); break;
+    case 'copy-reminder': void copyReminder(id); break;
+    case 'replace-link': showClientLinkForm(id); break;
+    case 'revoke-link': showClientLinkForm(id,true); break;
     case 'cancel-booking': confirmCancellation(id); break;
     case 'enquiry-status': {
       const stage = findEnquiry(id)?.stage === 'closed' ? 'new' : 'closed';
@@ -705,7 +807,17 @@ document.addEventListener('click', (event) => {
     }
     case 'accept': {
       const record = state.client?.record;
-      if (record?.stage === 'quoted') void runAction(control,() => api('/api/client/accept',{version:record.quote.version},activeClient()),'Quote accepted.');
+      if (record?.stage === 'quoted' && !record.quote.expired) void runAction(control,() => api('/api/client/accept',{version:record.quote.version},activeClient()),'Quote accepted.');
+      break;
+    }
+    case 'request-quote-update': {
+      const record = state.client?.record;
+      if (record?.quote?.expired) void runAction(control,() => api('/api/client/request-quote',{version:record.quote.version},activeClient()),'Updated quote requested.');
+      break;
+    }
+    case 'download-quote': {
+      const record = state.client?.record;
+      if (record?.quote) void runAction(control,() => downloadQuote(record),'Quote downloaded.');
       break;
     }
     case 'filter':
@@ -763,10 +875,11 @@ async function submitForm(form) {
   const id = form.dataset.id;
   const record = findEnquiry(id);
   if (form.id === 'request-form') {
-    const data = {...fields('name','contact','title','note','date','website'),
+    const data = {...fields('name','contact','title','note','date','website','source'),
       kind:read('kind') || form.dataset.kind, look:form.dataset.look, requestId:form.dataset.requestId};
     const result = await api('/api/enquiries',data);
     if (form.dataset.internal === 'true') {
+      if (result.clientKey) issuedClientLinks.set(result.id,{id:result.linkId,token:result.clientKey});
       go(link('studio','enquiries',result.id));
       return 'Enquiry saved.';
     }
@@ -775,8 +888,24 @@ async function submitForm(form) {
     return null;
   }
   if (form.id === 'quote-form') {
-    await api(enquiryURL(id,'quote'),{...fields('total','deposit','note'),version:record.quote?.version || 0});
+    await api(enquiryURL(id,'quote'),{...fields('total','deposit','note','validUntil'),version:record.quote?.version || 0});
     return 'Quote ready to share.';
+  }
+  if (form.id === 'followup-form') {
+    await api(operationsURL(id,'follow-up'),{...fields('source','nextAction','dueDay','outcomeReason'),revision:record.followup?.revision || 0},null,'PUT');
+    return 'Follow-up saved.';
+  }
+  if (form.id === 'replace-link-form') {
+    const result = await api(operationsURL(id,'client-links'),{
+      ...fields('validUntil'),currentLinkId:form.dataset.linkId || null,commandId:form.dataset.commandId,
+    });
+    issuedClientLinks.set(id,{id:result.id,token:result.clientKey});
+    return 'New client link ready to copy.';
+  }
+  if (form.id === 'revoke-link-form') {
+    await api(operationsURL(id,'client-links/'+encodeURIComponent(form.dataset.linkId)+'/revoke'),{});
+    issuedClientLinks.delete(id);
+    return 'Client link revoked.';
   }
   if (form.id === 'payment-form') {
     const balance = form.dataset.balance === 'true';
@@ -826,7 +955,7 @@ async function submitForm(form) {
 
 document.addEventListener('submit', async (event) => {
   const form = event.target;
-  if (!form.matches('#request-form, #quote-form, #payment-form, #fitting-form, #cancel-form, #home-form, #look-form, #project-form, #step-form, [data-production]')) return;
+  if (!form.matches('#request-form, #quote-form, #payment-form, #fitting-form, #cancel-form, #home-form, #look-form, #project-form, #step-form, #followup-form, #replace-link-form, #revoke-link-form, [data-production]')) return;
   event.preventDefault();
   const button = form.querySelector('[type="submit"]');
   if (button.disabled) return;

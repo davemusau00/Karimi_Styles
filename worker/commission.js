@@ -1,4 +1,4 @@
-import { AtelierError, bookingView, cents, dateInput, input, paymentInput, revision } from './store.js';
+import { AtelierError, bookingView, cents, clientGrantSQL, dateInput, input, paymentInput, revision } from './store.js';
 import { today } from '../frontend/data.js';
 
 const productionFlow = {
@@ -90,7 +90,7 @@ function canonicalCommand(value) {
   return value;
 }
 
-async function productionCommand(store,id,actor,action,data,plan) {
+async function productionCommand(store,id,actor,action,data,plan,grantId) {
   if (typeof data.commandId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(data.commandId)) {
     productionInvalid('Missing save reference. Refresh and try again.');
   }
@@ -121,8 +121,9 @@ async function productionCommand(store,id,actor,action,data,plan) {
   const [saved] = await store.db.batch([
     store.query(`INSERT INTO commission_commands(project_id,actor,command_id,action,digest,operation,created_at)
       SELECT project_id,?,?,?,?,?,? FROM commission_production WHERE project_id=? AND revision=?
+      ${grantId ? 'AND '+clientGrantSQL('(SELECT enquiry_id FROM projects WHERE id=commission_production.project_id)') : ''}
       ON CONFLICT(project_id,actor,command_id) DO NOTHING RETURNING operation`,
-    actor,commandId,action,digest,operation,at,id,expected),
+    actor,commandId,action,digest,operation,at,id,expected,...(grantId ? [grantId] : [])),
     ...effects,
     store.query(`UPDATE commission_production SET revision=revision+1,updated_at=?
       WHERE project_id=? AND EXISTS (SELECT 1 FROM commission_commands WHERE operation=?)`,at,id,operation),
@@ -288,5 +289,5 @@ export async function decideProductionChange(store,{id,changeId,owner,token,deci
     if (decision==='accepted') effects.push(store.query(`UPDATE commission_production SET agreed_day=?,quality_passed=0
       WHERE project_id=? AND EXISTS (SELECT 1 FROM commission_commands WHERE operation=?)`,change.proposed_day,change.project_id,operation));
     return effects;
-  });
+  },record?.client_grant_id);
 }

@@ -48,6 +48,14 @@ Use a Karimi-only Nginx virtual host and certificate. Set upstream `Host` to `ka
 
 Back up both SQLite databases using an online SQLite backup or while Karimi is stopped, together with the corresponding persistent media. Restore to isolated staging and verify business references, published image access and the owner gate. Release 1A records contribution at handover as the agreed price less actual direct costs. Estimates are separate, and cancellations with money held or owed appear in Studio for review.
 
+### Release 1B candidate
+
+The Node adapter applies migration `0002_enquiry_operations` in a transaction, imports existing client link digests and retires the old plaintext lookup. Set `KARIMI_LEGACY_LINK_DAYS` before applying the migration if the grace period differs from 180 days. On the first startup, the adapter creates a restricted `client-link.key` in the service data directory. Include this key in the protected backup so the same intake request can recover its still-active link after restart or restoration.
+
+New enquiry links default to 180 days. Studio can choose expiry for a replacement. A quote defaults to 14 days and is valid through the selected Nairobi calendar date. Existing quote versions without a deadline keep their original acceptance terms. Studio can copy reminders, and clients can download the current saved quote through their active link.
+
+Test the release against a copy of existing records before cutover. The previous binary cannot resolve digest-based links. Keep the original checkpoint for pre-cutover rollback. After new writes, recover with a compatible build or a restore procedure that reconciles the new enquiries, links and quote decisions.
+
 ### VPS verification on 25 November 2026
 
 - Release `2129141314d4` passed `npm run check` in the Linux Docker build and ran at `127.0.0.1:4293` in staging. Internal sign-in, session revocation, anonymous denial and SQLite backup integrity were verified there. A separate mobile browser run covered Today, production, measurement versioning, the checklist and scoped client approval.

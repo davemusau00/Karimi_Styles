@@ -100,6 +100,9 @@ async function serveMedia(request, url, env, actor, store) {
 async function serveAPI(request,url,env,actor,store) {
   const {pathname:path} = url;
   const get = request.method === 'GET';
+  if (path.startsWith('/api/v2/studio/enquiries/') || path.startsWith('/api/v2/client/enquiry/quotes/')) {
+    return serveEnquiryOperations(request,url,actor,store);
+  }
   if (path.startsWith('/api/v2/')) return serveCommission(request,url,actor,store);
   if (!get && request.method !== 'POST') throw new AtelierError(405,'This action is unavailable.');
   if (!get) enforceOrigin(request,url);
@@ -111,7 +114,7 @@ async function serveAPI(request,url,env,actor,store) {
   if (path === '/api/enquiries' && !get) {
     const data = await bodyJson(request);
     if (data.website) throw new AtelierError(400,'The enquiry could not be sent.');
-    return responseJson(await store.intake(data,Boolean(actor),actor ? null : await fingerprint(request)),201);
+    return responseJson(await store.intake(data,actor,actor ? null : await fingerprint(request)),201);
   }
   if (path.startsWith('/api/client')) {
     const token = request.headers.get('x-client-key');
@@ -122,6 +125,7 @@ async function serveAPI(request,url,env,actor,store) {
       return responseJson({...client,production});
     }
     if (path === '/api/client/accept' && !get) await store.accept(token,await bodyJson(request));
+    else if (path === '/api/client/request-quote' && !get) await store.requestQuoteUpdate(token,await bodyJson(request));
     else if (path === '/api/client/availability' && get) {
       const record = await store.clientRecord(token);
       return responseJson(await store.availability(url.searchParams.get('day'),url.searchParams.get('duration'),record));
@@ -161,6 +165,40 @@ async function serveAPI(request,url,env,actor,store) {
     else throw new AtelierError(404,'This studio action is unavailable.');
   }
   return responseJson({saved:true});
+}
+
+async function serveEnquiryOperations(request,url,actor,store) {
+  const path = url.pathname;
+  const method = request.method;
+  const document = path.match(/^\/api\/v2\/client\/enquiry\/quotes\/([1-9][0-9]{0,14})$/);
+  if (document) {
+    if (method!=='GET') throw new AtelierError(405,'This action is unavailable.');
+    const quote = await store.clientQuote(request.headers.get('x-client-key'),Number(document[1]));
+    const amount = (minor) => (minor/100).toFixed(2);
+    const created = new Intl.DateTimeFormat('en-GB',{dateStyle:'long',timeZone:'Africa/Nairobi'}).format(new Date(quote.created));
+    const text = [
+      'KARIMI STYLES','Quote · '+quote.enquiryId+' · Version '+quote.version,'Issued '+created,
+      quote.expires_at ? 'Valid through '+quote.expires_at.slice(0,10)+' (Nairobi time)' : '',
+      '',quote.title,quote.note,'','Total: KSh '+amount(quote.total),'Deposit: KSh '+amount(quote.deposit),
+      'Balance after deposit: KSh '+amount(quote.total-quote.deposit),
+    ].join('\n');
+    return new Response(text,{headers:{...security,'Cache-Control':'private, no-store',
+      'Content-Type':'text/plain; charset=utf-8',
+      'Content-Disposition':`attachment; filename="karimi-quote-${quote.enquiryId}-v${quote.version}.txt"`}});
+  }
+  if (!path.startsWith('/api/v2/studio/enquiries/')) throw new AtelierError(404,'This page is unavailable.');
+  if (!actor) throw new AtelierError(403,'Sign in with the studio owner account.');
+  enforceOrigin(request,url);
+  const match = path.match(/^\/api\/v2\/studio\/enquiries\/(KAR-[A-F0-9]{16})\/(follow-up|client-links)(?:\/([0-9a-f-]{36})\/revoke)?$/);
+  if (!match) throw new AtelierError(404,'This studio action is unavailable.');
+  const [,id,action,linkId] = match;
+  if (action==='follow-up' && !linkId && method==='PUT') return responseJson(await store.saveFollowup(id,await bodyJson(request)));
+  if (action==='client-links' && method==='POST') {
+    if (!linkId) return responseJson(await store.replaceClientLink(id,await bodyJson(request),actor),201);
+    await store.revokeClientLink(id,linkId,actor);
+    return responseJson({saved:true});
+  }
+  throw new AtelierError(405,'This action is unavailable.');
 }
 
 async function serveCommission(request,url,actor,store) {
@@ -208,7 +246,7 @@ export default {
       }
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) {
         if (!env.DB) throw new AtelierError(503,'The studio is temporarily unavailable.');
-        const store = new AtelierStore(env.DB);
+        const store = new AtelierStore(env.DB,env.CLIENT_LINK_SECRET);
         if (url.pathname.startsWith('/media/')) return await serveMedia(request,url,env,actor,store);
         return await serveAPI(request,url,env,actor,store);
       }
