@@ -1,0 +1,21 @@
+export default {
+  name:'finance',
+  schemas:['070_finance.sql'],
+  requires:['commerce','commission'],
+  routes:[
+    ['finance.summary','GET','/api/v2/studio/finance/summary','owner'],
+    ['finance.export','POST','/api/v2/studio/finance/exports','owner'],
+    ['finance.document','GET','/api/v2/studio/documents/:documentId','owner'],
+    ['finance.generate','POST','/api/v2/studio/documents','owner'],
+    ['finance.review','POST','/api/v2/studio/finance/exceptions/:exceptionId/review','owner'],
+    ['finance.refund','POST','/api/v2/studio/finance/receipts/:receiptId/refunds','owner'],
+    ['finance.clientReceipt','GET','/api/v2/client/order/receipts/:documentId','client-order'],
+    ['finance.orderPay','POST','/api/v2/client/order/payment-attempts','client-order'],
+    ['finance.enquiryPay','POST','/api/v2/client/enquiry/payment-attempts','client-enquiry'],
+    ['finance.webhook','POST','/api/v2/webhooks/payments/:provider','provider'],
+  ],
+  transitions:{
+    paymentAttempt:{created:['pending','failed'],pending:['succeeded','failed','needs_review'],needs_review:['succeeded','failed'],succeeded:[],failed:[]},
+    refund:{requested:['approved','declined'],approved:['processing','cancelled'],processing:['completed','failed'],failed:['processing','cancelled'],completed:[],cancelled:[],declined:[]},
+  },
+};

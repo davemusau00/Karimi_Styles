@@ -1,0 +1,19 @@
+export default {
+  name:'calendar',
+  schemas:['030_calendar.sql'],
+  requires:['operations'],
+  routes:[
+    ['calendar.resources','GET','/api/v2/studio/calendar/resources','owner'],
+    ['calendar.resourceSave','POST','/api/v2/studio/calendar/resources','owner'],
+    ['calendar.hours','PUT','/api/v2/studio/calendar/resources/:resourceId/hours','owner'],
+    ['calendar.block','POST','/api/v2/studio/calendar/resources/:resourceId/blackouts','owner'],
+    ['calendar.hold','POST','/api/v2/studio/calendar/holds','owner'],
+    ['calendar.update','PATCH','/api/v2/studio/calendar/appointments/:appointmentId','owner'],
+    ['calendar.clientAvailability','GET','/api/v2/client/availability','client-enquiry'],
+    ['calendar.clientHold','POST','/api/v2/client/fitting-holds','client-enquiry'],
+    ['calendar.clientConfirm','POST','/api/v2/client/fitting-holds/:holdId/confirm','client-enquiry'],
+  ],
+  transitions:{
+    appointment:{requested:['held','cancelled'],held:['confirmed','expired','cancelled'],confirmed:['completed','no_show','cancelled'],completed:[],no_show:[],cancelled:[],expired:[]},
+  },
+};

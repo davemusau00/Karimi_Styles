@@ -1,0 +1,23 @@
+export default {
+  name:'creative',
+  schemas:['060_creative.sql'],
+  requires:['calendar','editorial','commerce'],
+  routes:[
+    ['creative.brief','PUT','/api/v2/studio/creative/:projectId/brief','owner'],
+    ['creative.terms','POST','/api/v2/studio/creative/:projectId/terms','owner'],
+    ['creative.callSheet','POST','/api/v2/studio/creative/:projectId/call-sheets','owner'],
+    ['creative.deliverable','POST','/api/v2/studio/creative/:projectId/deliverables','owner'],
+    ['creative.clientApprove','POST','/api/v2/client/deliverables/:deliverableId/approve','client-enquiry'],
+    ['creative.events','GET','/api/v2/events','public'],
+    ['creative.event','GET','/api/v2/events/:slug','public'],
+    ['creative.rsvp','POST','/api/v2/events/:slug/rsvps','public'],
+    ['creative.rsvpCancel','POST','/api/v2/registration/cancel','client-registration'],
+    ['creative.eventOps','POST','/api/v2/studio/events','owner'],
+    ['creative.runOfShow','PUT','/api/v2/studio/events/:eventId/run-of-show','owner'],
+    ['creative.attendance','PUT','/api/v2/studio/events/:eventId/attendance/:rsvpId','owner'],
+  ],
+  transitions:{
+    rsvp:{waitlisted:['confirmed','cancelled'],confirmed:['attended','no_show','cancelled'],attended:[],no_show:[],cancelled:[]},
+    deliverable:{draft:['submitted','withdrawn'],submitted:['changes_requested','approved','withdrawn'],changes_requested:['submitted','withdrawn'],approved:[],withdrawn:[]},
+  },
+};

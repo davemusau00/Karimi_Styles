@@ -1,0 +1,21 @@
+export default {
+  name:'commission',
+  schemas:['020_commission.sql'],
+  requires:['operations'],
+  routes:[
+    ['commission.read','GET','/api/v2/studio/projects/:projectId/production','owner'],
+    ['commission.update','PATCH','/api/v2/studio/projects/:projectId/production','owner'],
+    ['commission.measurements','POST','/api/v2/studio/projects/:projectId/measurements','owner'],
+    ['commission.fittings','POST','/api/v2/studio/projects/:projectId/fitting-notes','owner'],
+    ['commission.costs','POST','/api/v2/studio/projects/:projectId/costs','owner'],
+    ['commission.quality','POST','/api/v2/studio/projects/:projectId/quality-checks','owner'],
+    ['commission.handover','POST','/api/v2/studio/projects/:projectId/handover','owner'],
+    ['commission.changeOrder','POST','/api/v2/studio/projects/:projectId/change-orders','owner'],
+    ['commission.clientChanges','GET','/api/v2/client/change-orders','client-enquiry'],
+    ['commission.clientApprove','POST','/api/v2/client/change-orders/:changeId/accept','client-enquiry'],
+  ],
+  transitions:{
+    commission:{planning:['making','cancelled'],making:['fitting','finishing','cancelled'],fitting:['making','finishing','cancelled'],finishing:['making','ready','cancelled'],ready:['finishing','delivered','cancelled'],delivered:[],cancelled:[]},
+    changeOrder:{draft:['offered','withdrawn'],offered:['accepted','declined','withdrawn','expired'],accepted:[],declined:[],withdrawn:[],expired:[]},
+  },
+};

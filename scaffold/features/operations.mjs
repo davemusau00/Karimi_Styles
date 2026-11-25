@@ -1,0 +1,22 @@
+export default {
+  name:'operations',
+  schemas:['010_operations.sql'],
+  requires:[],
+  routes:[
+    ['operations.today','GET','/api/v2/studio/today','owner'],
+    ['operations.search','GET','/api/v2/studio/enquiries','owner'],
+    ['operations.followup','PUT','/api/v2/studio/enquiries/:enquiryId/follow-up','owner'],
+    ['operations.quoteDeadline','PUT','/api/v2/studio/enquiries/:enquiryId/quote-deadline','owner'],
+    ['operations.activity','GET','/api/v2/studio/activity','owner'],
+    ['operations.clientLink','POST','/api/v2/studio/enquiries/:enquiryId/client-links','owner'],
+    ['operations.revokeLink','POST','/api/v2/studio/enquiries/:enquiryId/client-links/:linkId/revoke','owner'],
+    ['operations.clientSummary','GET','/api/v2/client/enquiry','client-enquiry'],
+    ['operations.clientFiles','GET','/api/v2/client/files/:fileId','client-enquiry'],
+    ['operations.shareFile','POST','/api/v2/studio/enquiries/:enquiryId/files','owner'],
+    ['operations.messageStatus','GET','/api/v2/studio/messages','owner'],
+    ['operations.retryMessage','POST','/api/v2/studio/messages/:messageId/retry','owner'],
+  ],
+  transitions:{
+    message:{queued:['sending','cancelled'],sending:['sent','queued','failed'],failed:['queued','cancelled'],sent:[],cancelled:[]},
+  },
+};

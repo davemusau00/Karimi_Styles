@@ -1,0 +1,23 @@
+export default {
+  name:'commerce',
+  schemas:['040_commerce.sql'],
+  requires:['operations'],
+  routes:[
+    ['commerce.shop','GET','/api/v2/shop/products','public'],
+    ['commerce.product','GET','/api/v2/shop/products/:slug','public'],
+    ['commerce.checkout','POST','/api/v2/shop/checkouts','public'],
+    ['commerce.order','GET','/api/v2/client/order','client-order'],
+    ['commerce.catalogue','PUT','/api/v2/studio/products/:productId','owner'],
+    ['commerce.addProduct','POST','/api/v2/studio/products','owner'],
+    ['commerce.stockMove','POST','/api/v2/studio/inventory/:stockId/movements','owner'],
+    ['commerce.sampleOut','POST','/api/v2/studio/samples/:sampleId/checkouts','owner'],
+    ['commerce.sampleReturn','POST','/api/v2/studio/samples/:sampleId/returns','owner'],
+    ['commerce.fulfil','POST','/api/v2/studio/orders/:orderId/fulfilment','owner'],
+    ['commerce.return','POST','/api/v2/studio/orders/:orderId/returns','owner'],
+  ],
+  transitions:{
+    reservation:{held:['committed','released','expired'],committed:['consumed','released'],consumed:[],released:[],expired:[]},
+    order:{awaiting_payment:['paid','cancelled','expired'],paid:['processing','cancelled'],processing:['ready','dispatched','cancelled'],ready:['dispatched','fulfilled','cancelled'],dispatched:['fulfilled'],fulfilled:[],cancelled:[],expired:[]},
+    return:{requested:['approved','declined'],approved:['received','cancelled'],received:['resolved'],declined:[],cancelled:[],resolved:[]},
+  },
+};
