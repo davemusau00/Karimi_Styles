@@ -48,7 +48,9 @@ Use a Karimi-only Nginx virtual host and certificate. Set upstream `Host` to `ka
 
 Back up both SQLite databases using an online SQLite backup or while Karimi is stopped, together with the corresponding persistent media. Restore to isolated staging and verify business references, published image access and the owner gate. Release 1A records contribution at handover as the agreed price less actual direct costs. Estimates are separate, and cancellations with money held or owed appear in Studio for review.
 
-### Release 1B candidate
+### Release 1B enquiry operations
+
+Candidate `fa4550c36fb6` passed `npm run check` on Windows and in the VPS Linux Docker build. Mobile browser checks covered Studio entry, follow-up, quote download and expiry, and client link replacement and revocation.
 
 The Node adapter applies migration `0002_enquiry_operations` in a transaction, imports existing client link digests and retires the old plaintext lookup. Set `KARIMI_LEGACY_LINK_DAYS` before applying the migration if the grace period differs from 180 days. On the first startup, the adapter creates a restricted `client-link.key` in the service data directory. Include this key in the protected backup so the same intake request can recover its still-active link after restart or restoration.
 
@@ -56,9 +58,15 @@ New enquiry links default to 180 days. Studio can choose expiry for a replacemen
 
 Test the release against a copy of existing records before cutover. The previous binary cannot resolve digest-based links. Keep the original checkpoint for pre-cutover rollback. After new writes, recover with a compatible build or a restore procedure that reconciles the new enquiries, links and quote decisions.
 
-### VPS verification on 25 November 2026
+### Initial VPS deployment on 25 November 2026
 
 - Release `2129141314d4` passed `npm run check` in the Linux Docker build and ran at `127.0.0.1:4293` in staging. Internal sign-in, session revocation, anonymous denial and SQLite backup integrity were verified there. A separate mobile browser run covered Today, production, measurement versioning, the checklist and scoped client approval.
-- Production release `2129141314d4` runs on `127.0.0.1:4294` with a fresh data directory and enrolled Studio owner. The Karimi Nginx host serves this release at `https://karimi.davemusau.co.ke`.
+- Initial production release `2129141314d4` served `https://karimi.davemusau.co.ke` through port 4294 with a fresh data directory and the enrolled Studio owner.
 - After Host-WW published the A record, Let’s Encrypt issued the certificate expiring on 23 February 2027. HTTP redirects to HTTPS, and ACME challenges use `/var/www/karimi-acme`. The Karimi renewal dry run passed with the Nginx reload hook enabled, and the Certbot timer is active.
 - The HTTPS homepage, health endpoint and Studio sign-in page passed. Anonymous Studio access returned 403. The davemusau.co.ke and Country hosts returned 200 after cutover. The prior Karimi Nginx configuration is in `/var/backups/karimi/nginx/karimi.davemusau.co.ke.20261125T161529Z`.
+
+### Release 1B production cutover
+
+- Release `d9c02ff94c81` serves the Karimi hostname from `127.0.0.1:4296` with data in `/var/lib/karimi/production-d9c02ff94c81`. Migration `0002_enquiry_operations` ran on a rehearsal snapshot and the final production copy. The database integrity check matched business records, legacy link digests and the enrolled owner before opening writes.
+- Studio sign-in and sign-out forms use a same-origin referrer policy so native browser POSTs include the same-origin request header. The sign-in and sign-out journey passed in an HTTPS browser with a test owner. The live form reached credential validation, and the server rejected an invalid test account.
+- The previous container `karimi-production-before-d9c02ff94c81`, its data in `/var/lib/karimi/production` and the prior Nginx configuration in `/var/backups/karimi/ops-d9c02ff94c81/nginx.conf` are the pre-cutover checkpoint. Recovery after production writes must preserve the data under the new directory.

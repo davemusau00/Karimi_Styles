@@ -62,7 +62,7 @@ function signInPage(res,status=200,message='') {
   res.writeHead(status,{
     'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-    'Referrer-Policy':'no-referrer',...(status===429 ? {'Retry-After':'600'} : {}),
+    'Referrer-Policy':'same-origin',...(status===429 ? {'Retry-After':'600'} : {}),
   }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Sign in to Karimi Studio</title><link rel="stylesheet" href="/styles.css"></head><body>
     <main class="client-shell"><a href="/" aria-label="Karimi Styles"><img class="wordmark" src="/assets/wordmark.webp" alt="Karimi Styles"></a>
@@ -161,6 +161,10 @@ export function vpsServer(worker,env,options) {
       });
       const result = await worker.fetch(request,{...env,STUDIO_OWNER_EMAIL:ownerEmail,STUDIO_INTERNAL_SIGNIN:true});
       const responseHeaders = Object.fromEntries(result.headers);
+      if (url.pathname==='/' && result.headers.get('content-type')?.startsWith('text/html')) {
+        // Native Studio forms need the browser to send an Origin on same-origin POSTs.
+        responseHeaders['referrer-policy'] = 'same-origin';
+      }
       if (options.release) responseHeaders['X-Karimi-Release'] = options.release;
       outgoing.writeHead(result.status,responseHeaders);
       if (result.body) await pipeline(Readable.fromWeb(result.body),outgoing);

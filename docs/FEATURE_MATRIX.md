@@ -4,9 +4,9 @@ The shipped baseline is the public site and owner Studio at source commit `360e5
 
 | Business area | Working entry points | Future work covered by the scaffold | Module |
 |---|---|---|---|
-| Owner home and CRM | Today panels, shared inbox, type filters, open/close handling, client intake, production next actions and dates, deposits and commission balance review | Release 1B candidate adds due follow-ups, source, outcome notes and overdue quotes. Duplicate enquiry review, delivery performance and activity reporting are pending. | `operations` |
+| Owner home and CRM | Today panels, shared inbox, type filters, open/close handling, client intake, production next actions and dates, deposits, commission balance review, follow-ups, source, outcome notes and overdue quotes | Duplicate enquiry review, delivery performance and activity reporting | `operations` |
 | Commission delivery | Release 1A connects confirmed bespoke projects to Production and Today. Includes versioned measurements, fitting corrections, client-approved change orders, costs, verified settlements, quality checks and handover. | Material inventory, maker capacity, shared documents and finance reconciliation are covered by later releases. | `commission` |
-| Client communication | Private enquiry link, visible quote and balance, client quote acceptance and fitting | Release 1B candidate adds expiring, replaceable and revocable links, quote validity, revision requests, private quote downloads and copyable reminders. Private uploads, payment acknowledgements and automated messaging are pending. | `operations` |
+| Client communication | Expiring, replaceable and revocable enquiry links, quotes and balances, quote acceptance and fitting, quote validity, revision requests, private quote downloads and copyable reminders | Private uploads, payment acknowledgements and automated messaging | `operations` |
 | Booking | One appointment per enquiry, fixed Nairobi time slots, overlap guard, studio rescheduling and cancellation | Hours, blackout dates, named resources, buffers, tentative holds, attendance states and transition out of the single-appointment model | `calendar` |
 | Shop | A published look can display a price and collect an order enquiry | Sellable variants, verified size and materials, reserved stock, checkout, order account links, pickup or dispatch, returns, materials, samples | `commerce` |
 | Brand and publishing | Editable homepage, single-image look uploads, publish/draft visibility, existing editorial sections | Stable public URLs, linked collections and stories, galleries, share previews, editable portfolio and comp card, credits, rights, scheduling and revision restore | `editorial` |
@@ -31,4 +31,4 @@ The shipped baseline is the public site and owner Studio at source commit `360e5
 
 Release 1A mounts the commission routes under `/api/v2/`. See the deployment record for the revision and environment where acceptance was run.
 
-The Release 1B candidate adds enquiry follow-ups and private link management in Studio and quote downloads and expiry recovery in the client view. The production deployment record identifies when these features are released.
+Production release `d9c02ff94c81` includes enquiry follow-ups and private link management in Studio and quote downloads and expiry recovery in the client view.

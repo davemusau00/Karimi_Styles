@@ -17,7 +17,12 @@ test('VPS verifies internal owner sessions, denies forged identity and persists 
   const passphrase = 'A fictional 25-char passphrase';
   const auth = ownerAuth(join(directory,'auth.sqlite'),ownerEmail);
   const origin = 'https://atelier.example';
-  const server = vpsServer(worker,{DB,BUCKET:await fileBucket(join(directory,'media'))},{origin,ownerEmail,auth,release:'fixture'});
+  const app = {fetch(req,env) {
+    return new URL(req.url).pathname==='/' ? new Response('<main>Karimi</main>',{
+      headers:{'Content-Type':'text/html; charset=utf-8','Referrer-Policy':'no-referrer'},
+    }) : worker.fetch(req,env);
+  }};
+  const server = vpsServer(app,{DB,BUCKET:await fileBucket(join(directory,'media'))},{origin,ownerEmail,auth,release:'fixture'});
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   try {
@@ -38,8 +43,12 @@ test('VPS verifies internal owner sessions, denies forged identity and persists 
     });
     assert.equal((await http('/studio/signin')).status,503);
     await auth.setPassword(passphrase);
-    assert.equal((await http('/studio/signin')).status,200);
+    const signInPage = await http('/studio/signin');
+    assert.equal(signInPage.status,200);
+    assert.equal(signInPage.headers.get('referrer-policy'),'same-origin');
+    assert.equal((await http('/')).headers.get('referrer-policy'),'same-origin');
     assert.equal((await login(ownerEmail,passphrase,'https://wrong.example')).status,403);
+    assert.equal((await login(ownerEmail,passphrase,'null')).status,403);
     assert.equal((await login('someone@fixture.test',passphrase)).status,401);
     assert.equal((await login(ownerEmail,'Wrong passphrase')).status,401);
     assert.equal((await http('/api/studio',{headers:{
