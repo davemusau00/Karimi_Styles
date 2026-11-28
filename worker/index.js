@@ -1,5 +1,6 @@
 import { AtelierError, AtelierStore } from './store.js';
 import { clientProduction, commissionToday, decideProductionChange, readProduction, writeProduction } from './commission.js';
+import { isPublicDiscoveryPath, publicPageMetadata, servePublicDiscovery } from './public-pages.js';
 
 const security = {
   'X-Content-Type-Options':'nosniff',
@@ -9,7 +10,7 @@ const security = {
 };
 
 function responseJson(value, status = 200) {
-  return Response.json(value,{status,headers:{...security,'Cache-Control':'no-store'}});
+  return Response.json(value,{status,headers:{...security,'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
 }
 
 function owner(request, env) {
@@ -182,7 +183,7 @@ async function serveEnquiryOperations(request,url,actor,store) {
       '',quote.title,quote.note,'','Total: KSh '+amount(quote.total),'Deposit: KSh '+amount(quote.deposit),
       'Balance after deposit: KSh '+amount(quote.total-quote.deposit),
     ].join('\n');
-    return new Response(text,{headers:{...security,'Cache-Control':'private, no-store',
+    return new Response(text,{headers:{...security,'Cache-Control':'private, no-store','X-Robots-Tag':'noindex',
       'Content-Type':'text/plain; charset=utf-8',
       'Content-Disposition':`attachment; filename="karimi-quote-${quote.enquiryId}-v${quote.version}.txt"`}});
   }
@@ -214,7 +215,7 @@ async function serveCommission(request,url,actor,store) {
   }
   if (!path.startsWith('/api/v2/studio/')) throw new AtelierError(404,'This page is unavailable.');
   if (!actor) throw new AtelierError(403,'Sign in with the studio owner account.');
-  const match = path.match(/^\/api\/v2\/studio\/projects\/(P-[A-F0-9]{16})\/(production|measurements|fitting-notes|costs|quality-checks|handover|change-orders|settlements)(?:\/([0-9a-f-]{36})\/withdraw)?$/);
+  const match = path.match(/^\/api\/v2\/studio\/projects\/(P-[A-F0-9]{16})\/(production|measurements|fitting-notes|costs|quality-checks|handover|change-orders|settlements|cancellation-settlement)(?:\/([0-9a-f-]{36})\/withdraw)?$/);
   if (!match) throw new AtelierError(404,'This studio action is unavailable.');
   const [,id,action,changeId] = match;
   if (changeId) {
@@ -228,12 +229,26 @@ async function serveCommission(request,url,actor,store) {
 
 function frontendResponse(request,url,assets) {
   if (!['GET','HEAD'].includes(request.method)) return new Response('Method not allowed',{status:405});
-  const path = url.pathname === '/' ? '/index.html' : url.pathname;
+  const privateShell = ['/studio','/studio/','/client','/client/'].includes(url.pathname);
+  const path = url.pathname==='/' || privateShell ? '/index.html' : url.pathname;
   if (!Object.hasOwn(assets,path)) return new Response('Not found',{status:404,headers:security});
   const [type,base64] = assets[path];
-  return new Response(request.method === 'HEAD' ? null : Uint8Array.from(atob(base64),(character) => character.charCodeAt(0)), {
-    headers:{...security,'Content-Type':type,'Cache-Control':path.startsWith('/assets/') ? 'public, max-age=86400' : 'no-cache'},
+  const headers = {...security,'Content-Type':type,'Cache-Control':path.startsWith('/assets/') ? 'public, max-age=86400' : 'no-cache'};
+  if (path==='/index.html' && url.pathname!=='/') {
+    headers['X-Robots-Tag'] = 'noindex, nofollow';
+    headers['Cache-Control'] = 'private, no-store';
+  }
+  if (request.method==='HEAD') return new Response(null,{headers});
+  const bytes = Uint8Array.from(atob(base64),(character) => character.charCodeAt(0));
+  if (url.pathname!=='/') return new Response(bytes,{headers});
+  const metadata = publicPageMetadata(new URL('/',url),{
+    title:'Karimi Styles — The Living Atelier',
+    description:'Explore the collection, request a custom piece and step inside the Karimi Styles atelier.',
+    image:'/assets/hero.webp',imageAlt:'Editorial portrait from the Karimi Styles atelier',
   });
+  const home = new TextDecoder().decode(bytes)
+    .replace('<meta name="robots" content="noindex,nofollow">',metadata);
+  return new Response(home,{headers});
 }
 
 export default {
@@ -242,11 +257,15 @@ export default {
     const actor = owner(request,env);
     try {
       if (url.pathname==='/studio/signin' && request.method==='GET') {
-        return Response.redirect(new URL('/signin-with-chatgpt?return_to=%2F%23studio%2Ftoday',url),302);
+        return new Response(null,{status:302,headers:{
+          Location:new URL('/signin-with-chatgpt?return_to=%2Fstudio%23studio%2Ftoday',url).href,
+          'X-Robots-Tag':'noindex, nofollow','Cache-Control':'no-store',
+        }});
       }
-      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/')) {
+      if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/media/') || isPublicDiscoveryPath(url.pathname)) {
         if (!env.DB) throw new AtelierError(503,'The studio is temporarily unavailable.');
         const store = new AtelierStore(env.DB,env.CLIENT_LINK_SECRET);
+        if (isPublicDiscoveryPath(url.pathname)) return await servePublicDiscovery(request,url,store,security);
         if (url.pathname.startsWith('/media/')) return await serveMedia(request,url,env,actor,store);
         return await serveAPI(request,url,env,actor,store);
       }

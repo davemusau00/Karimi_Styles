@@ -56,7 +56,7 @@ test('VPS verifies internal owner sessions, denies forged identity and persists 
     }})).status,403);
     const signedIn = await login(ownerEmail,passphrase);
     assert.equal(signedIn.status,303);
-    assert.equal(signedIn.headers.get('location'),'/#studio/today');
+    assert.equal(signedIn.headers.get('location'),'/studio#studio/today');
     const cookie = signedIn.headers.get('set-cookie');
     assert.match(cookie,/^__Host-karimi_studio=.*Secure; HttpOnly; SameSite=Strict/);
     const ownerHeaders = {cookie:cookie.split(';')[0]};

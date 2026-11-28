@@ -67,6 +67,9 @@ export const defaultHomepage = {
   heroText: 'Handmade fashion, bold silhouettes and pieces made just for you.',
 };
 
+export const collectionPath = '/collections/atelier';
+export const publicLookPath = (id) => '/looks/' + encodeURIComponent(id.toLowerCase());
+
 export const defaultLooks = [
   { id:'yellow', title:'The Yellow Edit', kind:'commission', image:'yellow', alt:'Yellow and midnight crochet with a lace-up skirt', status:'published',
     description:'Golden ribbing, lace-up detail and a midnight ruffle. A closer look at what a few good stitches can do.', revision:0 },

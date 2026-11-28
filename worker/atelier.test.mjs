@@ -171,6 +171,46 @@ test('replacing and revoking links blocks every old client route and persists on
   assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM enquiries WHERE length(client_key)=48').first().count,0);
 });
 
+test('discovery publishes canonical pages and sitemap entries only for published looks',async (t) => {
+  const {http} = setup(t);
+  const publicOrigin = 'https://atelier.example';
+  const sitemap = async () => {
+    const response = await http('/sitemap.xml');
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('content-type'),/^application\/xml/);
+    return response.text();
+  };
+  const initial = await sitemap();
+  assert.ok(initial.includes('<loc>'+publicOrigin+'/collections/atelier</loc>'));
+  assert.ok(initial.includes('<loc>'+publicOrigin+'/looks/yellow</loc>'));
+  assert.doesNotMatch(initial,/scarlet|\/client|\/studio|\/api/);
+  assert.equal((await http('/looks/scarlet',{studio:true})).status,404);
+  assert.equal((await http('/looks/YELLOW/')).headers.get('location'),'/looks/yellow');
+  const page = await http('/looks/yellow');
+  assert.equal(page.status,200);
+  const html = await page.text();
+  assert.ok(html.includes('<link rel="canonical" href="'+publicOrigin+'/looks/yellow">'));
+  assert.ok(html.includes(publicOrigin+'/assets/yellow.webp'));
+  assert.ok(html.includes('/#home/look/yellow'));
+  assert.equal((await http('/looks/yellow',{method:'HEAD'})).body,null);
+
+  const edited = {title:'Yellow <Edit>',description:'A stitch & colour study',alt:'Yellow crochet',
+    kind:'commission',status:'published',image:'yellow',revision:0};
+  await ok(await http('/api/studio/looks/yellow',{studio:true,data:edited}));
+  const renamed = await (await http('/looks/yellow')).text();
+  assert.match(renamed,/Yellow &lt;Edit&gt;/);
+  assert.doesNotMatch(renamed,/Yellow <Edit>/);
+  assert.match(await (await http('/collections/atelier')).text(),/href="\/looks\/yellow"/);
+  const {id} = await ok(await http('/api/studio/looks',{studio:true,data:{...edited,status:'draft',title:'Secret draft'}}));
+  assert.equal((await http('/looks/'+id.toLowerCase(),{studio:true})).status,404);
+  assert.doesNotMatch(await sitemap(),new RegExp(id,'i'));
+  await ok(await http('/api/studio/looks/yellow',{studio:true,data:{...edited,status:'draft',revision:1}}));
+  assert.equal((await http('/looks/yellow')).status,404);
+  assert.doesNotMatch(await sitemap(),/\/looks\/yellow/);
+  assert.equal((await http('/api/studio')).headers.get('x-robots-tag'),'noindex');
+  assert.match(await (await http('/robots.txt')).text(),/Sitemap: https:\/\/atelier\.example\/sitemap\.xml/);
+});
+
 test('production reaches paid handover with private history, scoped approvals and atomic retries', async (t) => {
   const {http,confirmed,DB,endpoint} = setup(t);
   const commission = await confirmed('commission','production-deposit');
@@ -246,9 +286,45 @@ test('production reaches paid handover with private history, scoped approvals an
   assert.equal(final.finances.contributionMinor,304975);
   assert.equal(final.finances.balanceMinor,0);
   assert.equal(final.handover.handed_over_by,'owner-id');
+  assert.equal(final.booking,null);
+  assert.equal(final.releasedBooking.id,bookingId);
+  assert.equal(DB.prepare('SELECT status FROM bookings WHERE id=?').bind(bookingId).first().status,'cancelled');
+  await ok(await http('/api/client/booking',{token:other.clientKey,data:{day:relativeDay(1),time:'10:00',duration:30}}));
   assert.equal((await http('/api/client/booking',{token:commission.clientKey,data:{day:relativeDay(2),time:'10:00',duration:30}})).status,409);
   assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM commission_handovers').first().count,1);
   assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM payments').first().count,2);
+});
+
+test('cancellation closeout records a verified refund and retained funds once',async (t) => {
+  const {http,confirmed,DB} = setup(t);
+  const record = await confirmed('commission','cancel-deposit');
+  const id = (await ok(await http('/api/studio',{studio:true}))).projects.find((entry) => entry.enquiry===record.id).id;
+  const base = '/api/v2/studio/projects/'+id+'/';
+  const read = async () => ok(await http(base+'production',{studio:true}));
+  const command = async (fields) => ({...fields,revision:(await read()).revision,commandId:crypto.randomUUID()});
+  const cancel = await command({status:'cancelled',cancellationReason:'Event cancelled'});
+  await ok(await http(base+'production',{studio:true,method:'PATCH',data:cancel}));
+  const disposition = {refund:'2500.25',method:'mpesa',reference:'cancel-refund',reason:'Refund agreed, retain material cost'};
+  const post = (data,studio=true) => http(base+'cancellation-settlement',{studio,data,token:record.clientKey});
+  assert.equal((await post(await command(disposition),false)).status,403);
+  assert.equal((await post(await command({...disposition,refund:'4000.26'}))).status,409);
+  assert.equal((await post(await command({...disposition,reference:'CANCEL-DEPOSIT'}))).status,409);
+  assert.equal((await read()).cancellationResolution,null);
+
+  const data = await command(disposition);
+  const transactions = await Promise.all([post(data),post(data)]);
+  assert.deepEqual(await ok(transactions[0]),await ok(transactions[1]));
+  const final = await read();
+  assert.equal(final.status,'cancelled');
+  assert.equal(final.finances.paidMinor,150000);
+  assert.equal(final.cancellationResolution.refund_minor,250025);
+  assert.equal(final.cancellationResolution.retained_minor,150000);
+  assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM commission_settlements').first().count,1);
+  assert.equal((await post(await command(disposition))).status,409);
+  const todayEntry = (await ok(await http('/api/studio',{studio:true}))).productionToday.find((entry) => entry.id===id);
+  assert.equal(todayEntry.fundsResolved,1);
+  const client = await ok(await http('/api/client',{token:record.clientKey}));
+  assert.doesNotMatch(JSON.stringify(client),/cancel-refund|Refund agreed|cancellationResolution/);
 });
 
 async function ok(response,status=200) {

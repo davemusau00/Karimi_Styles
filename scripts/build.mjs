@@ -31,11 +31,13 @@ const domain = await readFile('frontend/data.js', 'utf8');
 const server = await readFile('worker/index.js', 'utf8');
 const store = await readFile('worker/store.js', 'utf8');
 const commission = await readFile('worker/commission.js', 'utf8');
+const publicPages = await readFile('worker/public-pages.js','utf8');
 await mkdir('dist/server', {recursive:true});
 await writeFile('dist/server/index.js', [
   'const WEB_ASSETS = ' + JSON.stringify(assets) + ';',
   domain.replace(/^export /gm, ''),
   store.replace(/^import .*?;\n/gms, '').replace(/^export /gm, ''),
   commission.replace(/^import .*?;\n/gms, '').replace(/^export /gm, ''),
+  publicPages.replace(/^import .*?;\n/gms, '').replace(/^export /gm, ''),
   server.replace(/^import .*?;\n/gms, ''),
 ].join('\n'));

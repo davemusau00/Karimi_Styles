@@ -1,6 +1,6 @@
 import {
   money, today, addDays, relativeDay, formatDay, showTime, defaultHomepage,
-  kindNames, stages, services, photoOptions, slots, appointmentTypes, durations,
+  kindNames, stages, services, photoOptions, slots, appointmentTypes, durations, collectionPath, publicLookPath,
 
 } from './data.js';
 import { clientProductionPanel, productionFormData, productionPage, todayProductionRows } from './production.js';
@@ -9,7 +9,12 @@ const state = {website:defaultHomepage,looks:[],enquiries:[],projects:[],booking
 const findEnquiry = (id) => state.enquiries.find((row) => row.id === id);
 const findFitting = (id) => state.bookings.find((row) => row.enquiry === id);
 const signIn = '/studio/signin';
-const route = () => location.hash.slice(1).split('/');
+const route = () => {
+  if (location.hash) return location.hash.slice(1).split('/');
+  if (location.pathname.startsWith('/studio')) return ['studio','today'];
+  if (location.pathname.startsWith('/client')) return ['client',''];
+  return ['',''];
+};
 const activeClient = () => route()[0] === 'client' ? route()[1] : null;
 const enquiryURL = (id, action) => '/api/studio/enquiries/' + encodeURIComponent(id) + '/' + action;
 const operationsURL = (id, action) => '/api/v2/studio/enquiries/' + encodeURIComponent(id) + '/' + action;
@@ -43,6 +48,7 @@ const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) =>
 const attr = escape;
 const asset = (name) => name.startsWith('upload-') ? '/media/' + encodeURIComponent(name) : '/assets/' + encodeURIComponent(name) + '.webp';
 const link = (area, page, id) => '#' + [area, page, id].filter(Boolean).join('/');
+const clientHref = (token) => '/client' + link('client',token);
 const who = ['All', ...Object.values(kindNames)];
 const navNames = [
   ['today', 'Today', 'grid'], ['enquiries', 'Enquiries', 'mail'], ['calendar', 'Calendar', 'calendar'],
@@ -120,12 +126,12 @@ function publicHeader() {
   return `<header class="public-header">
     <a class="public-logo" href="#home" aria-label="Karimi Styles home">${wordmark()}</a>
     <nav class="public-nav" aria-label="Main navigation">
-      <a href="#home/collection">Collection</a><a href="#home/atelier">Atelier</a>
+      <a href="${collectionPath}">Collection</a><a href="#home/atelier">Atelier</a>
       <a href="#home/bookings">Book Karimi</a><a href="#home/journal">Journal</a>
     </nav>
-    <a class="studio-entry" href="${state.studio ? '#studio/today' : signIn}">Studio ${icon('up')}</a>
+    <a class="studio-entry" href="${state.studio ? '/studio#studio/today' : signIn}">Studio ${icon('up')}</a>
     <details class="public-menu"><summary aria-label="Menu">${icon('menu')}</summary>
-      <nav aria-label="Mobile navigation"><a href="#home/collection">Collection</a><a href="#home/atelier">Atelier</a><a href="#home/bookings">Book Karimi</a><a href="#home/journal">Journal</a></nav>
+      <nav aria-label="Mobile navigation"><a href="${collectionPath}">Collection</a><a href="#home/atelier">Atelier</a><a href="#home/bookings">Book Karimi</a><a href="#home/journal">Journal</a></nav>
     </details>
   </header>`;
 }
@@ -133,10 +139,10 @@ function publicHeader() {
 const lookType = { commission: 'Made to order', archive: 'Lookbook', order: 'Available to request' };
 
 function lookCard(look) {
-  return `<button type="button" class="look-card" data-action="look" data-id="${attr(look.id)}" aria-label="View ${attr(look.title)}">
+  return `<a class="look-card" href="${publicLookPath(look.id)}" aria-label="View ${attr(look.title)}">
     <div class="look-photo look-${attr(look.image)}">${image(look.image, look.alt || photoOptions[look.image])}</div>
     <div class="look-info"><div><div class="small-label">${lookType[look.kind]}</div><h3>${escape(look.title)}</h3></div><span class="circle-arrow">${icon('up')}</span></div>
-  </button>`;
+  </a>`;
 }
 
 function renderPublic(section) {
@@ -183,7 +189,7 @@ function renderPublic(section) {
       </section>
     </main>
     <footer class="public-footer page-gutter"><a href="#home" aria-label="Karimi Styles home">${wordmark(true)}</a>
-      <div><a href="#home/collection">Collection</a><a href="#home/bookings">Book Karimi</a><a href="#studio/today">Studio ${icon('up')}</a></div>
+      <div><a href="${collectionPath}">Collection</a><a href="#home/bookings">Book Karimi</a><a href="${state.studio ? '/studio#studio/today' : signIn}">Studio ${icon('up')}</a></div>
       <p>Karimi Styles · With love, Karimi</p>
     </footer></div>`;
   if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView({block:'start'}));
@@ -240,7 +246,7 @@ function requestSuccess(record) {
   openModal(`<div class="form-dialog success"><span class="success-mark">${icon('check')}</span>
     <h2 id="dialog-title">Enquiry received</h2><p>Karimi has your brief for <strong>${escape(record.title)}</strong>.
     ${record.clientKey ? 'Keep your private link to check for a quote.' : 'Ask Studio for a current private link.'}</p>
-    ${record.clientKey ? `<div class="button-group"><a class="button primary" href="${link('client',record.clientKey)}">View your enquiry ${icon('arrow')}</a>
+    ${record.clientKey ? `<div class="button-group"><a class="button primary" href="${clientHref(record.clientKey)}">View your enquiry ${icon('arrow')}</a>
     <button class="text-button" type="button" data-action="copy-link" data-token="${attr(record.clientKey)}">Copy private link</button></div>` : ''}</div>`);
 }
 
@@ -294,8 +300,8 @@ function renderToday() {
     (quote?.expired || quote?.updateRequested || (followup?.dueDay && followup.dueDay<=today())));
   const upcoming = state.bookings.filter((item) => item.day >= today()).sort((a,b) => (a.day+a.time).localeCompare(b.day+b.time));
   const activeProduction = state.productionToday.filter(({status}) => !['delivered','cancelled'].includes(status));
-  const outstanding = state.productionToday.filter(({status,balanceMinor,paidMinor}) =>
-    status==='cancelled' ? balanceMinor!==0 || paidMinor!==0 : balanceMinor!==0);
+  const outstanding = state.productionToday.filter(({status,balanceMinor,fundsResolved}) =>
+    status==='cancelled' ? !fundsResolved : balanceMinor!==0);
   const active = state.projects.filter((item) => item.kind!=='commission' && item.tasks.some((task) => !task.done));
   const stats = [
     ['New enquiries', state.enquiries.filter((item) => item.stage === 'new').length, 'mail', 'enquiries'],
@@ -363,7 +369,7 @@ function enquiryOperations(record) {
     </section>
     <section class="panel padded"><h2>Private client link</h2>
     <p>${client ? (client.status==='active' ? 'Active until '+escape(expiry)+' (Nairobi time).' : client.status==='expired' ? 'This link has expired.' : 'This link was revoked.') : 'No client link is available.'}</p>
-    ${token ? `<div class="button-group"><a class="text-button" href="${link('client',token)}">Open client view ${icon('up')}</a>
+    ${token ? `<div class="button-group"><a class="text-button" href="${clientHref(token)}">Open client view ${icon('up')}</a>
       <button class="text-button" type="button" data-action="copy-link" data-token="${attr(token)}">Copy client link</button></div>` : ''}
     <div class="button-group"><button type="button" class="button outline button-small" data-action="replace-link" data-id="${attr(record.id)}">
       ${client?.status==='active' ? 'Replace client link' : 'Issue client link'}</button>
@@ -634,8 +640,26 @@ function paint() {
   } else if (area === 'client') {
     renderClient();
   } else {
-    renderPublic(page);
+    renderPublic(page==='look' ? 'collection' : page);
+    if (page==='look' && id) showLook(id);
   }
+}
+
+function setPageScope(area) {
+  const path = area==='client' ? '/client' : area==='studio' ? '/studio' : '/';
+  if (location.pathname!==path) history.replaceState(history.state,'',path+location.search+location.hash);
+  let robots = document.querySelector('meta[name="robots"]');
+  if (path==='/') {
+    robots?.remove();
+    return;
+  }
+  if (!robots) {
+    robots = document.createElement('meta');
+    robots.name = 'robots';
+    document.head.append(robots);
+  }
+  robots.content = 'noindex,nofollow';
+  document.querySelector('link[rel="canonical"]')?.remove();
 }
 
 function renderError(error, area) {
@@ -654,6 +678,7 @@ async function render({preserveScroll = false} = {}) {
     document.getElementById('main')?.focus();
     return;
   }
+  setPageScope(area);
   closeModal();
   const revision = ++routeRevision;
   const scroll = preserveScroll ? window.scrollY : 0;
@@ -692,7 +717,7 @@ async function render({preserveScroll = false} = {}) {
 }
 
 async function copyClientLink(token) {
-  const share = location.origin + '/' + link('client',token);
+  const share = location.origin + clientHref(token);
   try {
     await navigator.clipboard.writeText(share);
     notify('Client link copied.');
@@ -724,7 +749,7 @@ async function copyReminder(id) {
   if (!record) return;
   const token = knownClientLink(record);
   const reminder = 'Hi '+record.name+', I’m following up on your Karimi Styles enquiry about '+record.title+'.'
-    +(token ? '\n\nYou can check it here: '+location.origin+'/'+link('client',token) : '');
+    +(token ? '\n\nYou can check it here: '+location.origin+clientHref(token) : '');
   try {
     await navigator.clipboard.writeText(reminder);
     notify('Reminder copied.');
@@ -778,7 +803,6 @@ document.addEventListener('click', (event) => {
   const {action, id, kind, index, filter, day, step, token} = control.dataset;
   switch (action) {
     case 'close': closeModal(); break;
-    case 'look': showLook(id); break;
     case 'photo':
       showLook(activeLook,Number(index));
       dialog.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
@@ -837,6 +861,9 @@ document.addEventListener('click', (event) => {
 
 document.addEventListener('change', (event) => {
   const target = event.target;
+  if (target.matches('[data-path$="/measurements"] select[name="unit"]')) {
+    for (const field of target.form.querySelectorAll('input[name^="measurement-"]')) field.value = '';
+  }
   if (target.matches('[data-production] [name="status"]')) {
     const reason = target.form.querySelector('[data-cancellation]');
     reason.hidden = target.value!=='cancelled';

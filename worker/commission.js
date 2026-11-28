@@ -29,20 +29,23 @@ function changeView(row) {
 export async function commissionToday(store) {
   return store.all(`SELECT project_id AS id,enquiry_id AS enquiryId,title,status,next_action AS nextAction,
     action_day AS actionDay,due_day AS dueDay,blocker IS NOT NULL OR has_open_fitting AS blocked,
-    total_minor-net_paid_minor AS balanceMinor,net_paid_minor AS paidMinor
-    FROM commission_summary
+    total_minor-net_paid_minor AS balanceMinor,net_paid_minor AS paidMinor,
+    EXISTS (SELECT 1 FROM commission_cancellation_resolutions WHERE project_id=c.project_id) AS fundsResolved
+    FROM commission_summary c
     ORDER BY COALESCE(action_day,due_day,'9999-12-31'),title,id`);
 }
 
 async function productionRow(store,id) {
-  const row = await store.first('SELECT * FROM commission_summary WHERE project_id=?',id);
+  const row = await store.first(`SELECT c.*,
+    EXISTS (SELECT 1 FROM commission_cancellation_resolutions WHERE project_id=c.project_id) AS funds_resolved
+    FROM commission_summary c WHERE project_id=?`,id);
   if (!row) productionMissing();
   return row;
 }
 
 export async function readProduction(store,id) {
   const row = await productionRow(store,id);
-  const [measurements, fittings, costs, quality, handover, changes, settlements, booking] = await Promise.all([
+  const [measurements, fittings, costs, quality, handover, changes, settlements, booking, cancellationResolution] = await Promise.all([
     store.all('SELECT * FROM commission_measurements WHERE project_id=? ORDER BY version DESC',id),
     store.all(`SELECT f.*,EXISTS (SELECT 1 FROM commission_fitting_notes n WHERE n.supersedes=f.id) AS superseded
       FROM commission_fitting_notes f WHERE f.project_id=? ORDER BY f.rowid DESC`,id),
@@ -51,7 +54,8 @@ export async function readProduction(store,id) {
     store.first('SELECT * FROM commission_handovers WHERE project_id=?',id),
     store.all('SELECT * FROM commission_change_orders WHERE project_id=? ORDER BY rowid DESC',id),
     store.all('SELECT * FROM commission_settlements WHERE project_id=? ORDER BY rowid DESC',id),
-    store.first('SELECT * FROM bookings WHERE enquiry_id=? AND status=\'booked\'',row.enquiry_id),
+    store.first('SELECT * FROM bookings WHERE enquiry_id=?',row.enquiry_id),
+    store.first('SELECT * FROM commission_cancellation_resolutions WHERE project_id=?',id),
   ]);
   return {
     id, enquiryId:row.enquiry_id, title:row.title, client:row.name, brief:row.note,
@@ -59,7 +63,9 @@ export async function readProduction(store,id) {
     nextAction:row.next_action, actionDay:row.action_day, blocker:row.blocker,
     status:row.status, revision:row.revision, stages:productionFlow[row.status],
     qualityPassed:Boolean(row.quality_passed), hasOpenFitting:Boolean(row.has_open_fitting),
-    cancellationReason:row.cancellation_reason, booking:bookingView(booking),
+    cancellationReason:row.cancellation_reason, cancellationResolution,
+    booking:booking?.status==='booked' ? bookingView(booking) : null,
+    releasedBooking:booking?.status==='cancelled' ? bookingView(booking) : null,
     finances:{
       totalMinor:row.total_minor, paidMinor:row.net_paid_minor, balanceMinor:moneyDue(row),
       actualCostMinor:row.actual_cost_minor,
@@ -147,6 +153,24 @@ function ownerProductionPlan(store,id,actor,row,operation,at,action,data) {
     SELECT ${bindings.map(() => '?').join(',')} FROM commission_commands WHERE operation=?`,...bindings,operation);
   const recordActor = actor.slice('owner:'.length);
   const unsettled = moneyDue(row);
+  if (action==='cancellation-settlement') {
+    if (row.status!=='cancelled') productionConflict('Cancel the commission before settling its funds.');
+    if (row.funds_resolved) productionConflict('The cancellation funds have already been settled.');
+    const refund = cents(data.refund || '0','verified refund');
+    const received = row.net_paid_minor;
+    if (refund>received) productionConflict('The refund exceeds the amount received for this commission.');
+    const reason = input(data.reason,400,'the agreed outcome for the funds');
+    const effects = [];
+    if (refund) {
+      const payment = paymentInput(data);
+      effects.push(insert('commission_settlements','id,project_id,kind,amount_minor,reference,method,recorded_by,recorded_at',
+        operation,id,'refund',refund,payment.reference,payment.method,recordActor,at));
+    }
+    effects.push(insert('commission_cancellation_resolutions',
+      'project_id,id,received_minor,refund_minor,retained_minor,settlement_id,reason,recorded_by,recorded_at',
+      id,operation,received,refund,received-refund,refund ? operation : null,reason,recordActor,at));
+    return effects;
+  }
   if (terminalProduction(row.status)) productionConflict('This commission is closed.');
 
   switch (action) {
@@ -219,7 +243,11 @@ function ownerProductionPlan(store,id,actor,row,operation,at,action,data) {
       return [insert('commission_handovers','id,project_id,method,handover_day,reference,handed_over_by,handed_over_at',operation,id,
         productionChoice(data.method,['pickup','delivery'],'pickup or delivery'),day,
         input(data.reference,120,'a handover reference',0) || null,recordActor,at),
-      update("status='delivered',next_action=NULL,action_day=NULL")];
+      update("status='delivered',next_action=NULL,action_day=NULL"),
+      store.query(`UPDATE bookings SET status='cancelled',updated=? WHERE enquiry_id=? AND status='booked'
+        AND (day>date('now','+3 hours') OR (day=date('now','+3 hours')
+          AND start>=strftime('%H','now','+3 hours')*60+strftime('%M','now','+3 hours'))) AND ${commandExists}`,
+        at,row.enquiry_id,operation)];
     }
     case 'change-orders': {
       if (row.status==='ready') productionConflict('Move the commission back to finishing before offering a change.');

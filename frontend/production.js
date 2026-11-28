@@ -46,6 +46,7 @@ function fittingForm(record,fitting) {
 
 export function productionPage(record) {
   const {finances} = record;
+  const resolution = record.cancellationResolution;
   const active = !['delivered','cancelled'].includes(record.status);
   const canReviseWork = active && record.status!=='ready';
   const changeOpen = record.changes.some(({status}) => status==='offered');
@@ -60,7 +61,9 @@ export function productionPage(record) {
     <a class="button outline" href="${projectLink(record.id)}/checklist">Project checklist</a></div>
     <div class="workspace-grid">
     ${section('Commission brief', `<p class="brief">${html(record.brief)}</p><h3>Agreed scope</h3><p class="brief">${html(record.agreedScope)}</p>
-      <p>${record.booking ? 'Fitting · '+displayDay(record.booking.day)+' · '+showTime(record.booking.time) : 'No fitting booked.'}</p>
+      <p>${record.booking ? 'Fitting · '+displayDay(record.booking.day)+' · '+showTime(record.booking.time)
+        : record.releasedBooking ? 'Cancelled fitting · '+displayDay(record.releasedBooking.day)+' · '+showTime(record.releasedBooking.time)
+        : 'No fitting booked.'}</p>
       <a class="text-button" href="#studio/enquiries/${html(record.enquiryId)}">Open enquiry</a>`)}
     ${section('Next action', active ? commandForm(record,'production',
       inputField('Next action','nextAction',record.nextAction,'maxlength="160"') +
@@ -77,6 +80,7 @@ export function productionPage(record) {
         '<div class="field-pair">'+Object.entries(fieldNames).map(([key,label]) =>
           inputField(label,'measurement-'+key,latest?.values[key],'type="number" min="0.01" step="any" inputmode="decimal"')).join('')+'</div>',
         'Save measurement version') : ''}
+      ${canReviseWork ? '<p class="subtle">Changing units clears the measurement fields.</p>' : ''}
       ${list(record.measurements.map((entry) => `<details><summary>Version ${entry.version} · ${entry.unit} · ${html(entry.recordedAt.slice(0,10))}</summary>
         <p>Recorded by ${html(entry.recordedBy)}</p><dl class="production-summary">${Object.entries(entry.values).map(([key,value]) =>
           `<div><dt>${fieldNames[key]}</dt><dd>${html(value)} ${entry.unit}</dd></div>`).join('')}</dl></details>`)) || '<p>No measurements recorded.</p>'}`)}
@@ -96,10 +100,21 @@ export function productionPage(record) {
         ${change.status==='offered' ? commandForm(record,'change-orders/'+change.id+'/withdraw','','Withdraw offer') : ''}`)) || '<p>No change orders.</p>'))}
     ${section('Payments', `<dl class="production-summary">
       <div><dt>Agreed total</dt><dd>${amount(finances.totalMinor)}</dd></div><div><dt>Net received</dt><dd>${amount(finances.paidMinor)}</dd></div>
-      <div><dt>${finances.balanceMinor<0 ? 'Refund to verify' : 'Outstanding balance'}</dt><dd>${amount(Math.abs(finances.balanceMinor))}</dd></div>
+      ${record.status!=='cancelled' ? `<div><dt>${finances.balanceMinor<0 ? 'Refund to verify' : 'Outstanding balance'}</dt><dd>${amount(Math.abs(finances.balanceMinor))}</dd></div>` : ''}
       <div><dt>Actual direct costs</dt><dd>${amount(finances.actualCostMinor)}</dd></div>
       ${finances.contributionMinor===null ? '' : '<div><dt>Contribution at handover</dt><dd>'+amount(finances.contributionMinor)+'</dd></div>'}</dl>
-      ${record.status==='cancelled' && (finances.paidMinor || finances.balanceMinor) ? '<p>Review the cancellation terms and reconcile any money held or owed.</p>' : ''}
+      ${record.status==='cancelled' ? resolution
+        ? `<h3>Cancellation settled</h3><dl class="production-summary">
+          <div><dt>Refund recorded</dt><dd>${amount(resolution.refund_minor)}</dd></div>
+          <div><dt>Retained amount</dt><dd>${amount(resolution.retained_minor)}</dd></div>
+          </dl><p>${html(resolution.reason)}</p>`
+        : '<p>Record the agreed refund after verifying payment. Any remaining funds are recorded as retained.</p>' +
+          commandForm(record,'cancellation-settlement',
+            inputField('Verified refund (KSh)','refund','0.00',`type="number" min="0" max="${(finances.paidMinor/100).toFixed(2)}" step="0.01" required`) +
+            selectField('Refund method','method',option('mpesa','M-Pesa')+option('bank','Bank')+option('cash','Cash')) +
+            inputField('Refund reference (if refunded)','reference','','maxlength="45"') +
+            textField('Agreed outcome','reason','','maxlength="400" required'),'Settle cancellation funds')
+        : ''}
       ${active && finances.balanceMinor!==0 ? commandForm(record,'settlements',
         `<input type="hidden" name="kind" value="${finances.balanceMinor<0 ? 'refund' : 'collection'}">` +
         inputField('Verified amount (KSh)','amount',(Math.abs(finances.balanceMinor)/100).toFixed(2),'inputmode="decimal" required') +
@@ -127,7 +142,7 @@ export function todayProductionRows(entries) {
   return entries.map((entry) => `<a class="item-row" href="${projectLink(entry.id)}"><span class="row-main">
     <strong>${html(entry.title)}</strong><small>${entry.blocked ? 'Blocked · ' : ''}${html(entry.nextAction || stageNames[entry.status])}
     ${entry.actionDay ? ' · Action '+displayDay(entry.actionDay) : ''}${entry.dueDay ? ' · Delivery '+displayDay(entry.dueDay) : ''}</small></span>
-    ${entry.status==='cancelled' && (entry.paidMinor || entry.balanceMinor) ? '<span>Review funds</span>'
+    ${entry.status==='cancelled' ? entry.fundsResolved ? '' : '<span>Review funds</span>'
       : entry.balanceMinor===0 ? '' : `<span class="row-end">${amount(Math.abs(entry.balanceMinor))} ${entry.balanceMinor<0 ? 'refund' : 'due'}</span>`}</a>`).join('');
 }
 

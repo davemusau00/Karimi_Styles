@@ -19,6 +19,9 @@ A test passes when the user can complete the workflow in its real entry point an
 - [ ] Save material and labour costs. Owner contribution matches a hand calculation under the documented recognition basis. There is one record per retried cost command.
 - [ ] Attempt handover before QC, then follow fitting, finishing, QC, ready and handed over. Capture method and date. The approved balance rule is enforced server-side.
 - [ ] Next action, due date and outstanding balance appear on Today under the correct job and clear when resolved.
+- [ ] Hand over a paid commission with a future fitting. The booking ID and date remain in history, and another commission can reserve the slot.
+- [ ] Cancel a commission with a deposit. Settle the agreed verified refund and retained amount once, reconcile them to funds received, and clear the Today item. A duplicate reference or an excessive refund leaves the disposition unsaved.
+- [ ] Open a previous measurement version, switch units, and verify the fields clear before entering the new measurements.
 
 ## Release 1B · Communications and access
 
@@ -44,6 +47,7 @@ A test passes when the user can complete the workflow in its real entry point an
 - [ ] Checkout uses the server's price, shipping and quantity. Verify two sessions competing for the last unit, two lines when one fails, a quoting retry, and an expired hold with a late payment.
 - [ ] Make one pickup order and one delivery order. Compare on-hand, held, committed, dispatched and returned values against the ledger after all actions. An unapproved return leaves sellable quantity unchanged.
 - [ ] App works at phone width and with keyboard-only navigation. Error, waiting and unavailable states give an action or short explanation.
+- [ ] The homepage, published collection and published looks return canonical HTML and appear in the sitemap. A draft look returns 404 and stays out of the sitemap. Studio and client entry pages return `noindex`, and a legacy client-link fragment still opens its enquiry.
 
 ## Release 4 · Creative operations
 

@@ -32,3 +32,5 @@ The shipped baseline is the public site and owner Studio at source commit `360e5
 Release 1A mounts the commission routes under `/api/v2/`. See the deployment record for the revision and environment where acceptance was run.
 
 Production release `d9c02ff94c81` includes enquiry follow-ups and private link management in Studio and quote downloads and expiry recovery in the client view.
+
+VPS candidate `33a5edb01ed4` adds cancellation fund closeout, frees future fittings at handover, clears measurement fields when units change, and provides canonical URLs for the published collection and its looks. The VPS recovery drill opened a saved enquiry and a published look from an isolated restore of a current checkpoint.

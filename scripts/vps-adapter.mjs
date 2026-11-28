@@ -62,7 +62,7 @@ function signInPage(res,status=200,message='') {
   res.writeHead(status,{
     'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
     'Content-Security-Policy':"default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-    'Referrer-Policy':'same-origin',...(status===429 ? {'Retry-After':'600'} : {}),
+    'Referrer-Policy':'same-origin','X-Robots-Tag':'noindex, nofollow',...(status===429 ? {'Retry-After':'600'} : {}),
   }).end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Sign in to Karimi Studio</title><link rel="stylesheet" href="/styles.css"></head><body>
     <main class="client-shell"><a href="/" aria-label="Karimi Styles"><img class="wordmark" src="/assets/wordmark.webp" alt="Karimi Styles"></a>
@@ -76,7 +76,7 @@ function signInPage(res,status=200,message='') {
 
 async function studioAccess(incoming,outgoing,path,origin,auth,clientIP) {
   if (incoming.method==='GET' && path==='/studio/signin') {
-    if (auth?.session(incoming.headers.cookie)) outgoing.writeHead(303,{Location:'/#studio/today','Cache-Control':'no-store'}).end();
+    if (auth?.session(incoming.headers.cookie)) outgoing.writeHead(303,{Location:'/studio#studio/today','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow'}).end();
     else if (auth?.ready()) signInPage(outgoing);
     else signInPage(outgoing,503,'Studio sign-in is unavailable.');
     return;
@@ -115,7 +115,7 @@ async function studioAccess(incoming,outgoing,path,origin,auth,clientIP) {
   const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
   const result = await auth.signIn(form.get('email'),form.get('password'),clientIP);
   if (result.status===303) {
-    outgoing.writeHead(303,{Location:'/#studio/today','Set-Cookie':result.cookie,'Cache-Control':'no-store'}).end();
+    outgoing.writeHead(303,{Location:'/studio#studio/today','Set-Cookie':result.cookie,'Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow'}).end();
   } else {
     const message = {401:'The email or passphrase was incorrect.',429:'Too many attempts. Try again in ten minutes.',503:'Studio sign-in is unavailable.'};
     signInPage(outgoing,result.status,message[result.status]);
@@ -161,7 +161,8 @@ export function vpsServer(worker,env,options) {
       });
       const result = await worker.fetch(request,{...env,STUDIO_OWNER_EMAIL:ownerEmail,STUDIO_INTERNAL_SIGNIN:true});
       const responseHeaders = Object.fromEntries(result.headers);
-      if (url.pathname==='/' && result.headers.get('content-type')?.startsWith('text/html')) {
+      if (['/','/index.html','/studio','/studio/','/client','/client/'].includes(url.pathname) &&
+          result.headers.get('content-type')?.startsWith('text/html')) {
         // Native Studio forms need the browser to send an Origin on same-origin POSTs.
         responseHeaders['referrer-policy'] = 'same-origin';
       }

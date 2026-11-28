@@ -4,6 +4,7 @@
   "entries": [
     { "idx": 0, "version": "6", "when": 1795527600000, "tag": "0000_atelier", "breakpoints": true },
     { "idx": 1, "version": "6", "when": 1795527600001, "tag": "0001_commission_production", "breakpoints": true },
-    { "idx": 2, "version": "6", "when": 1795527600002, "tag": "0002_enquiry_operations", "breakpoints": true }
+    { "idx": 2, "version": "6", "when": 1795527600002, "tag": "0002_enquiry_operations", "breakpoints": true },
+    { "idx": 3, "version": "6", "when": 1795527600003, "tag": "0003_commission_closeout", "breakpoints": true }
   ]
 }

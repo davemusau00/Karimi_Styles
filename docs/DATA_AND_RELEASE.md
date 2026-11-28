@@ -70,3 +70,32 @@ Test the release against a copy of existing records before cutover. The previous
 - Release `d9c02ff94c81` serves the Karimi hostname from `127.0.0.1:4296` with data in `/var/lib/karimi/production-d9c02ff94c81`. Migration `0002_enquiry_operations` ran on a rehearsal snapshot and the final production copy. The database integrity check matched business records, legacy link digests and the enrolled owner before opening writes.
 - Studio sign-in and sign-out forms use a same-origin referrer policy so native browser POSTs include the same-origin request header. The sign-in and sign-out journey passed in an HTTPS browser with a test owner. The live form reached credential validation, and the server rejected an invalid test account.
 - The previous container `karimi-production-before-d9c02ff94c81`, its data in `/var/lib/karimi/production` and the prior Nginx configuration in `/var/backups/karimi/ops-d9c02ff94c81/nginx.conf` are the pre-cutover checkpoint. Recovery after production writes must preserve the data under the new directory.
+
+### Production recovery drill
+
+Use `scripts/restore-drill.mjs` in the matching Karimi image. The script captures online SQLite backups, completed media files and the protected client-link key. It checks the copies and opens an enquiry, its scoped client view and a published photo using in-process requests on the restored data. The container has no network access. The proof file records outcomes without client data or tokens.
+
+Place a copy of the script on the VPS and run it with the current container's image, user and data mount. Use a new checkpoint directory for each run.
+
+```bash
+image=$(docker inspect -f '{{.Config.Image}}' karimi-production)
+identity=$(docker inspect -f '{{.Config.User}}' karimi-production)
+live_data=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/karimi"}}{{.Source}}{{end}}{{end}}' karimi-production)
+backup_root=/var/backups/karimi/recovery
+sudo install -d -m 0700 -o "${identity%:*}" -g "${identity#*:}" "$backup_root"
+docker run --rm --network none --read-only --user "$identity" --cap-drop ALL \
+  --security-opt no-new-privileges --memory 256m --cpus 0.5 \
+  --tmpfs /tmp:rw,nosuid,noexec,size=128m \
+  --mount "type=bind,src=$live_data,dst=/source,readonly" \
+  --mount "type=bind,src=$backup_root,dst=/evidence" \
+  --mount "type=bind,src=$(realpath scripts/restore-drill.mjs),dst=/tool/restore-drill.mjs,readonly" \
+  "$image" node /tool/restore-drill.mjs /source "/evidence/restore-$(date -u +%Y%m%dT%H%M%SZ)"
+```
+
+The 25 November 2026 drill opened the saved production enquiry from checkpoint `/var/backups/karimi/recovery/restore-20261125-1`. It issued a scoped link inside the isolated restore and opened a bundled published look. The production media store had zero completed uploads, so the disk-backed check published and restored a sample upload inside the drill. The checkpoint remains on the VPS. Off-host backup scheduling needs an approved encrypted destination.
+
+### Public discovery
+
+The discovery build lists `/`, `/collections/atelier` and published `/looks/<id>` URLs in `/sitemap.xml`. Existing look IDs anchor the URLs when titles change. The collection and look pages render public content and share metadata on the server. Studio and client entry pages and application APIs send `noindex` directives. Bearer tokens stay in client-link fragments.
+
+Candidate `33a5edb01ed4` passed the Windows and Linux builds, mobile HTTPS checks, and the recovery drill against the production checkpoint. Migration `0003_commission_closeout` also released a future fitting and preserved a past fitting in the upgrade fixture.
